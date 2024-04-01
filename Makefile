@@ -1,6 +1,6 @@
 default: local
 
-VERSION=v1.4.3
+VERSION=v1.5.0
 
 BIN           = datakit-operator
 ENTRY         = main.go
@@ -9,6 +9,7 @@ CERT_DIR      = self-certification
 ARCH_AMD64    = amd64
 ARCH_ARM64    = arm64
 IMAGE_ARCHS   = "linux/arm64,linux/amd64"
+IMAGE_AMD64   = "linux/amd64"
 GOLINT_BINARY = golangci-lint
 # UNAME_M:=$(shell uname -m | sed -e s/x86_64/x86_64/ -e s/aarch64.\*/arm64/)
 
@@ -33,15 +34,22 @@ define build
 
 endef
 
-define image
+define build_image
 	@sed -e "s/{{HUB}}/$(2)/g" \
 		-e "s/{{VERSION}}/$(VERSION)/g" \
 		-e "s/{{CABUNDLE}}/`cat $(CERT_DIR)/tls.crt | base64 | tr -d "\n"`/g" \
 		datakit-operator.yaml.template > datakit-operator.yaml
 	sudo docker buildx build --platform $(1) \
-		-t $(2)/datakit-operator/datakit-operator:$(VERSION) . --push
+		-t $(2)/datakit-operator/datakit-operator:$(VERSION) -f Dockerfile . --push
 	sudo docker buildx build --platform $(1) \
-		-t $(2)/datakit-operator/datakit-operator:latest . --push
+		-t $(2)/datakit-operator/datakit-operator:latest -f Dockerfile . --push
+endef
+
+define build_uos_image
+	sudo docker buildx build --platform $(1) \
+		-t $(2)/uos-dataflux/datakit-operator:$(VERSION) -f Dockerfile.uos . --push
+	sudo docker buildx build --platform $(1) \
+		-t $(2)/uos-dataflux/datakit-operator:latest -f Dockerfile.uos . --push
 endef
 
 define build_k8s_charts
@@ -75,12 +83,15 @@ local:
 	$(call build,$(ARCH_ARM64),$(ARCH_AMD64))
 
 pub_image:
-	$(call image,$(IMAGE_ARCHS),pubrepo.guance.com)
+	$(call build_image,$(IMAGE_ARCHS),pubrepo.guance.com)
 	$(call upload,$(PRODUCTION_OSS_HOST),$(PRODUCTION_OSS_BUCKET),$(PRODUCTION_OSS_ACCESS_KEY),$(PRODUCTION_OSS_SECRET_KEY),$(VERSION))
 	$(call build_k8s_charts, 'datakit-operator', pubrepo.guance.com)
 
+pub_uos_image:
+	$(call build_uos_image,$(IMAGE_AMD64),pubrepo.guance.com)
+
 pub_testing_image:
-	$(call image,$(IMAGE_ARCHS),registry.jiagouyun.com)
+	$(call build_image,$(IMAGE_ARCHS),registry.jiagouyun.com)
 	$(call upload,$(LOCAL_OSS_HOST),$(LOCAL_OSS_BUCKET),$(LOCAL_OSS_ACCESS_KEY),$(LOCAL_OSS_SECRET_KEY),$(VERSION))
 	$(call build_k8s_charts, 'datakit-operator-testing', registry.jiagouyun.com)
 
