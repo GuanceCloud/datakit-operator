@@ -8,7 +8,7 @@ image:
   ## @param repository - string - required
   ## Define the repository to use:
   #
-  repository: {{REPOSITORY}}
+  repository: (@REPOSITORY)
 
   ## @param tag - string - required
   ## Define the Cluster-Agent version to use.
@@ -20,17 +20,17 @@ image:
   #
   pullPolicy: Always
 
-
 imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: "datakit-operator"
 
 admissionregistration:
   webhooks:
-    caBundle: {{CABUNDLE}}
+    caBundle: (@CABUNDLE)
+
 
 configmap:
-  jsonconfig: |
+  jsonconfig: |-
     {
         "server_listen": "0.0.0.0:9543",
         "log_level":     "info",
@@ -85,6 +85,7 @@ configmap:
         }
     }
 
+
 service:
   type: ClusterIP
   port: 443
@@ -110,12 +111,12 @@ securityContext: {}
 # resources, such as Minikube. If you do want to specify resources, uncomment the following
 # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
 resources:
-  limits:
-     cpu: 500m
-     memory: 1024Mi
   requests:
      cpu: 100m
-     memory: 128Mi
+     memory: 64Mi
+  limits:
+     cpu: 500m
+     memory: 512Mi
 
 autoscaling:
   enabled: false
