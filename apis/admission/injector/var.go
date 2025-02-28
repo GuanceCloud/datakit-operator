@@ -44,8 +44,12 @@ var (
 		return config.Cfg.AdmissionInject.Logfwd.Image(config.LogfwdImageKey)
 	}
 
-	logfwdReuseExistVolume = func() bool {
-		return config.Cfg.AdmissionInject.Logfwd.Option(config.LogfwdReuseExistVolumeOpt) == "true"
+	logfwdResourceRequests = func() (cpu string, memory string) {
+		return config.Cfg.AdmissionInject.Logfwd.ResourceRequests()
+	}
+
+	logfwdResourceLimits = func() (cpu string, memory string) {
+		return config.Cfg.AdmissionInject.Logfwd.ResourceLimits()
 	}
 
 	profilerJavaImage = func() string {
@@ -58,6 +62,14 @@ var (
 
 	profilerGolangImage = func() string {
 		return config.Cfg.AdmissionInject.Profiler.Image(config.ProfilerGolangImageKey)
+	}
+
+	profilerResourceRequests = func() (cpu string, memory string) {
+		return config.Cfg.AdmissionInject.Profiler.ResourceRequests()
+	}
+
+	profilerResourceLimits = func() (cpu string, memory string) {
+		return config.Cfg.AdmissionInject.Profiler.ResourceLimits()
 	}
 )
 
