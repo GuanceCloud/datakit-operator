@@ -1,4 +1,4 @@
-## Datakit-Operator {{VERSION}} Configuration YAML
+## DataKit-Operator (@APP_VERSION) Configuration YAML
 ---
 apiVersion: v1
 kind: Service
@@ -28,7 +28,7 @@ data:
                 "enabled_namespaces":     [],
                 "enabled_labelselectors": [],
                 "images": {
-                    "java_agent_image": "pubrepo.guance.com/datakit-operator/dd-lib-java-init:latest"
+                    "java_agent_image": "(@BRAND_REPO_DATAKIT_OPERATOR)/dd-lib-java-init:latest"
                 },
                 "envs": {
                     "DD_AGENT_HOST":           "datakit-service.datakit.svc.cluster.local",
@@ -40,23 +40,33 @@ data:
                     "POD_NAMESPACE":           "{fieldRef:metadata.namespace}",
                     "NODE_NAME":               "{fieldRef:spec.nodeName}",
                     "DD_TAGS":                 "pod_name:$(POD_NAME),pod_namespace:$(POD_NAMESPACE),host:$(NODE_NAME)"
+                },
+                "resources": {
+                    "requests": {
+                        "cpu":    "100m",
+                        "memory": "64Mi"
+                    },
+                    "limits": {
+                       "cpu":    "200m",
+                       "memory": "128Mi"
+                    }
                 }
             },
             "profiler": {
                 "enabled_namespaces":     [],
                 "enabled_labelselectors": [],
                 "images": {
-                    "java_profiler_image":   "pubrepo.guance.com/datakit-operator/async-profiler:0.1.0",
-                    "python_profiler_image": "pubrepo.guance.com/datakit-operator/py-spy:0.1.0",
-                    "golang_profiler_image": "pubrepo.guance.com/datakit-operator/pprof:0.1.0"
+                    "java_profiler_image":   "(@BRAND_REPO_DATAKIT_OPERATOR)/async-profiler:0.5.0",
+                    "python_profiler_image": "(@BRAND_REPO_DATAKIT_OPERATOR)/py-spy:0.1.0",
+                    "golang_profiler_image": "(@BRAND_REPO_DATAKIT_OPERATOR)/pprof:0.1.0"
                 },
                 "envs": {
-                    "DK_AGENT_HOST":  "datakit-service.datakit.svc.cluster.local",
-                    "DK_AGENT_PORT":  "9529",
-                    "DK_PROFILE_VERSION": "1.2.333",
-                    "DK_PROFILE_ENV": "prod",
+                    "DK_AGENT_HOST":       "datakit-service.datakit.svc.cluster.local",
+                    "DK_AGENT_PORT":       "9529",
+                    "DK_PROFILE_VERSION":  "1.2.333",
+                    "DK_PROFILE_ENV":      "prod",
                     "DK_PROFILE_DURATION": "240",
-                    "DK_PROFILE_SCHEDULE": "0 * * * *"
+                    "DK_PROFILE_SCHEDULE": "*/20 * * * *"
                 },
                 "resources": {
                     "requests": {
@@ -71,7 +81,7 @@ data:
             },
             "logfwd": {
                 "images": {
-                    "logfwd_image": "pubrepo.guance.com/datakit/logfwd:latest"
+                    "logfwd_image": "(@BRAND_REPO_DATAKIT)/logfwd:1.80.0"
                 },
                 "envs": {
                     "LOGFWD_GLOBAL_SERVICE": "{fieldRef:metadata.labels['app']}",
@@ -91,7 +101,7 @@ data:
             }
         },
         "admission_mutate": {
-            "logging": [
+            "loggings": [
                 {
                     "namespace_selectors": [],
                     "label_selectors":     [],
@@ -120,7 +130,7 @@ spec:
     spec:
       containers:
         - name: operator
-          image: {{HUB}}/datakit-operator/datakit-operator:{{VERSION}}
+          image: (@REPOSITORY):(@APP_VERSION)
           imagePullPolicy: Always
           env:
           - name: ENV_JSON_CONFIG
@@ -156,7 +166,7 @@ webhooks:
         namespace: datakit
         name: datakit-operator
         path: "/v1/webhooks/inject"
-      caBundle: {{CABUNDLE}}
+      caBundle: (@CABUNDLE)
     admissionReviewVersions: ["v1"]
     sideEffects: None
     timeoutSeconds: 5
