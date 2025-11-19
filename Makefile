@@ -1,6 +1,6 @@
 default: local
 
-VERSION=v1.5.18
+VERSION=v1.6.0
 
 BIN           = datakit-operator
 ENTRY         = ./cmd/main.go
@@ -103,12 +103,16 @@ local: deps
 pub_image:
 	$(call clean_charts)
 	$(call build_image,$(IMAGE_ARCHS),pubrepo.guance.com/datakit-operator)
-	$(call build_k8s_charts,guance,'datakit-operator')
+	@helm repo add datakit-operator-chart-cn https://pubrepo.guance.com/chartrepo/datakit-operator || true
+	@helm repo update
+	$(call build_k8s_charts,guance,'datakit-operator-chart-cn')
 	$(call upload,$(PRODUCTION_OSS_HOST),$(PRODUCTION_OSS_BUCKET),$(PRODUCTION_OSS_ACCESS_KEY),$(PRODUCTION_OSS_SECRET_KEY),$(VERSION))
 
 	$(call clean_charts)
 	$(call build_image,$(IMAGE_ARCHS),pubrepo.guance.com/truewatch)
-	$(call build_k8s_charts,truewatch,'datakit-operator')
+	@helm repo add datakit-operator-chart-intl https://pubrepo.truewatch.com/chartrepo/truewatch || true
+	@helm repo update
+	$(call build_k8s_charts,truewatch,'datakit-operator-chart-intl')
 	$(call upload,$(TRUEWATCH_PRODUCTION_OSS_HOST),$(TRUEWATCH_PRODUCTION_OSS_BUCKET),$(TRUEWATCH_PRODUCTION_OSS_ACCESS_KEY),$(TRUEWATCH_PRODUCTION_OSS_SECRET_KEY),$(VERSION))
 
 
@@ -122,6 +126,7 @@ pub_uos_image:
 	$(call build_uos_image,$(IMAGE_ARCHS),pubrepo.guance.com/uos-dataflux)
 
 lint: deps test
+	@bash scripts/check_copyright.sh
 	$(GOLINT_BINARY) run --allow-parallel-runners;
 	@if [ $$? != 0 ]; then \
 		exit -1; \
