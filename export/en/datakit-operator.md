@@ -10,22 +10,23 @@ DataKit Operator uses a Kubernetes Admission Webhook to inject tracing, log coll
 
 ## Overview {#overview}
 
-DataKit Operator provides the following features:
-
-| Feature | Description |
-| --- | --- |
-| DDTrace automatic injection | Supports Java, Python, PHP, and Node.js |
-| OpenTelemetry automatic injection | Supports Java, Python, and Node.js starting with v1.9.0 |
-| logfwd injection | Collects file logs not written to container standard output through a Sidecar |
-| Flameshot injection | Dynamically collects application Profiling data |
-| Profiler injection | Supports legacy injection methods such as async-profiler and py-spy |
-| Logging configuration injection | Adds the `datakit/logs` Annotation and corresponding file volume mounts |
-| Cluster API | Proxies queries for Pod data in the cluster, reducing direct access to the API Server from DataKit |
-| Central election coordination | Uses Kubernetes Leases to select the Collection Leader among DataKit instances in the cluster |
-
 Injection occurs during the Pod `CREATE` phase and does not modify running Pods. After changing the Operator configuration, an injection image, or workload Annotations, recreate the Pod for the change to take effect.
 
 Admission is fail-open: if injection fails, the Operator logs the error but does not block creation of the application Pod. The webhook in the deployment manifest also uses `failurePolicy: Ignore`.
+
+### Features and Guides {#supported-operator}
+
+| Feature | Description |
+| --- | --- |
+| [Beacon automatic injection](operator-beacon.md) | Java, Node.js, and Python |
+| [OpenTelemetry automatic injection](operator-otel.md) | Java, Node.js, and Python |
+| [DDTrace automatic injection](operator-ddtrace.md) | Java, Node.js, Python, and PHP |
+| [logfwd injection](operator-logfwd.md) | Collects file logs not written to container standard output through a Sidecar |
+| [Flameshot injection](operator-flameshot.md) | Dynamically collects application Profiling data |
+| [Profiler injection](operator-asyncprofile.md) | Supports legacy injection methods such as async-profiler and [py-spy](operator-pyspy.md) |
+| [Logging configuration injection](operator-logging.md) | Adds the `datakit/logs` Annotation and corresponding file volume mounts |
+| [Cluster API](datakit-operator.md#cluster-api) | Proxies queries for Pod data in the cluster, reducing direct access to the API Server from DataKit |
+| [Central election coordination](datakit-operator.md#central-election) | Uses Kubernetes Leases to select the Collection Leader among DataKit instances in the cluster |
 
 ## Prerequisites {#prerequisites}
 
@@ -76,9 +77,16 @@ Admission is fail-open: if injection fails, the Operator logs the error but does
 
     Upgrade:
 
+    Export your custom values.
+
     ```shell
-    helm -n datakit get values datakit-operator -a -o yaml > values.yaml
-    helm upgrade datakit-operator datakit-operator \
+    helm -n datakit get values datakit-operator -o yaml > values.yaml
+    ```
+
+    To use the image version from the new chart, remove any old pinned `image.tag`. A custom `configmap.jsonconfig` replaces the new chart’s default rules. By default, `helm get values` exports only user-supplied values. If you rely on the old chart’s default DDTrace Java rule, back up the active `jsonconfig` before upgrading and include that rule in the new configuration.
+
+    ```shell
+    helm upgrade datakit-operator datakit-operator --reset-values \
         <<<% if custom_key.brand_key == 'guance' -%>>>
         --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
         <<<% else -%>>>
@@ -111,8 +119,9 @@ The Operator uses JSON configuration. Deployment manifests generally store the c
     "server_listen": "0.0.0.0:9543",
     "log_level": "info",
     "admission_inject_v2": {
-        "ddtraces": [],
+        "beacons": [],
         "otels": [],
+        "ddtraces": [],
         "logfwds": [],
         "flameshots": [],
         "profilers": []
@@ -123,9 +132,11 @@ The Operator uses JSON configuration. Deployment manifests generally store the c
 }
 ```
 
-The preceding example shows only the configuration structure. The distributed deployment templates retain one Java DDTrace rule that matches Pods in the `default` Namespace; `otels` is empty, so OpenTelemetry injection is not enabled automatically. This default is a runtime policy that preserves compatibility with existing deployments and does not mean that the Operator supports only Java.
+The preceding example shows the configuration structure. The shipped Java Beacon rule matches only Pods labeled `admission.datakit/beacon-language=java` in the `default` namespace. The default `otels` and `ddtraces` are empty.
 
-The Operator does not detect the language in application containers automatically. DDTrace also supports Python, PHP, and Node.js, while OpenTelemetry supports Java, Python, and Node.js. To enable these capabilities, follow the [DDTrace automatic injection](operator-ddtrace.md) and [OpenTelemetry automatic injection](operator-otel.md) documentation and add rules that use mutually exclusive language labels.
+The Operator does not detect container languages. Choose an agent from [Features and guides](datakit-operator.md#supported-operator).
+
+Back up your existing `jsonconfig` before upgrading. To keep DDTrace, carry its `ddtraces` rules into the new configuration and disable Beacon for those workloads. To keep OTel, retain its existing rules as well. To switch to Beacon, enable and verify the DataKit `opentelemetry` input before adding the language label and recreating Pods.
 
 The legacy `admission_inject` configuration remains supported. A valid `ddtrace`, `logfwd`, or `profiler` entry in the legacy configuration overrides the corresponding v2 rules. Do not maintain two valid configurations for the same feature during an upgrade.
 
@@ -238,18 +249,16 @@ Every injection configuration must first match a Pod through selectors. An Annot
 
 Empty strings, whitespace-only values, invalid Namespace regular expressions, and invalid or empty-constraint Label selectors are invalid entries. At startup, the Operator logs a warning and ignores each invalid entry. If a configured dimension has no valid entries left, the current rule is disabled and evaluation continues with subsequent rules. Use `"*"` to explicitly match all Namespaces.
 
-The following rule matches only Pods in the `production` Namespace that have the `admission.datakit/ddtrace-language=java` label:
+The following rule matches only Pods in the `production` Namespace that have the `admission.datakit/beacon-language=java` label:
 
 ```json
 {
     "namespace_selectors": ["^production$"],
-    "label_selectors": ["admission.datakit/ddtrace-language=java"]
+    "label_selectors": ["admission.datakit/beacon-language=java"]
 }
 ```
 
-The same Pod may match multiple DDTrace or OTel rules. The Operator selects the first rule in configuration order that satisfies the Annotation conditions. Once selected, it does not fall back to subsequent rules because of an invalid language, image, or other configuration error. Use mutually exclusive labels for rules targeting different languages.
-
-When DDTrace and OTel both match, DDTrace takes precedence. If DDTrace injection fails, the Operator does not fall back to OTel.
+The Operator selects the first matching agent in the order Beacon → OpenTelemetry → DDTrace. For each agent, it uses the first rule that matches the selectors and annotations. A failed injection does not fall back. If the Operator detects an existing tracing agent in the Pod spec, it skips tracing injection. Use distinct labels for each language.
 
 ### Annotation Configuration {#annotation-injection}
 
@@ -258,24 +267,19 @@ Add Annotations to the Pod or to `.spec.template.metadata.annotations` in a cont
 | Annotation | Purpose |
 | --- | --- |
 | `admission.datakit/enabled` | Controls all Operator changes to the Pod; has the highest priority |
-| `admission.datakit/ddtrace.enabled` | Controls DDTrace injection |
+| `admission.datakit/tracing.enabled` | Controls Beacon, OTel, and DDTrace together. Setting it to `false` still allows features such as logfwd |
+| `admission.datakit/beacon.enabled` | Controls Beacon injection |
 | `admission.datakit/otel.enabled` | Controls OTel injection |
+| `admission.datakit/ddtrace.enabled` | Controls DDTrace injection |
 | `admission.datakit/logfwd.enabled` | Controls logfwd injection |
 | `admission.datakit/flameshot.enabled` | Controls Flameshot injection |
 | `admission.datakit/profiler.enabled` | Controls legacy Profiler injection |
 
 These switch Annotations use permissive semantics: only a value that can be parsed as `false` disables the corresponding feature. A missing or unparseable Annotation is treated as `true`. Even when explicitly set to `true`, the Pod must still match the corresponding configuration rule.
 
-```yaml
-metadata:
-  annotations:
-    admission.datakit/ddtrace.enabled: "false"
-    admission.datakit/otel.enabled: "true"
-```
-
 ### `check_annotation` {#check-annotation-config}
 
-DDTrace, OTel, logfwd, and legacy Profiler rules support `check_annotation`:
+Beacon, OTel, DDTrace, logfwd, and legacy Profiler rules support `check_annotation`:
 
 | Value | Behavior |
 | --- | --- |
@@ -286,25 +290,27 @@ The mappings are:
 
 | Feature | Annotation required when `check_annotation: true` |
 | --- | --- |
-| DDTrace | `admission.datakit/<language>-lib.version` |
+| Beacon | `admission.datakit/beacon-<language>-lib.version` |
 | OTel | `admission.datakit/otel-<language>-lib.version` |
+| DDTrace | `admission.datakit/<language>-lib.version` |
 | Profiler | `admission.datakit/<language>-profiler.version` |
 | logfwd | `admission.datakit/logfwd.instances` |
 
-When `check_annotation: true` and the Pod provides the corresponding version Annotation, DDTrace, OTel, and Profiler replace the tag in the rule's `image` without changing the image registry or name. Feature switch Annotations always apply, regardless of `check_annotation`.
+When `check_annotation: true` and the Pod provides the corresponding version Annotation, Beacon, OTel, DDTrace, and Profiler replace the tag in the rule's `image` without changing the image registry or name. Feature switch Annotations always apply, regardless of `check_annotation`.
 
 ### Image Pull Policy {#image-pull-policy}
 
-DDTrace, OTel, logfwd, Flameshot, and Profiler rules under `admission_inject_v2` support `image_pull_policy` alongside `image`. Valid values are `Always`, `IfNotPresent`, and `Never`, with exact casing. Missing, empty, or invalid values (including incorrect JSON value types) fall back to `Always`; invalid values produce a warning.
+Beacon, OTel, DDTrace, logfwd, Flameshot, and Profiler rules under `admission_inject_v2` support `image_pull_policy` alongside `image`. Valid values are `Always`, `IfNotPresent`, and `Never`, with exact casing. Missing, empty, or invalid values (including incorrect JSON value types) fall back to `Always`; invalid values produce a warning.
 
-For example, configure the corresponding rule in `admission_inject_v2.ddtraces` as follows:
+For example, configure the corresponding rule in `admission_inject_v2.beacons` as follows:
 
 ```json
 {
-    "name": "ddtrace-java",
+    "name": "beacon-java",
     "language": "java",
-    "namespace_selectors": ["default"],
-    "image": "{{.DDTraceJavaImage}}",
+    "namespace_selectors": ["^default$"],
+    "label_selectors": ["admission.datakit/beacon-language=java"],
+    "image": "{{.BeaconJavaImage}}",
     "image_pull_policy": "IfNotPresent"
 }
 ```
@@ -312,18 +318,6 @@ For example, configure the corresponding rule in `admission_inject_v2.ddtraces` 
 `IfNotPresent` reuses the local image when it is already present on the node; `Never` requires the image to be available on the node in advance. Use fixed versions to avoid reusing an old cached image with a mutable tag. This setting controls newly injected containers only. Helm's `image.pullPolicy` still controls only the Operator's own image.
 
 After changing the configuration, restart the Operator and recreate the application Pods. Existing containers keep their pull policies. The deprecated `admission_inject` retains the default `Always`; to use the new setting, remove any active legacy configuration that overrides the corresponding v2 rules.
-
-## Supported Injection Features {#supported-operator}
-
-| Feature | Documentation |
-| --- | --- |
-| DDTrace | [DDTrace automatic injection](operator-ddtrace.md) |
-| OpenTelemetry | [OpenTelemetry automatic injection](operator-otel.md) |
-| logfwd | [logfwd Sidecar injection](operator-logfwd.md) |
-| Flameshot | [Flameshot injection](operator-flameshot.md) |
-| async-profiler | [Legacy Java Profiler injection](operator-asyncprofile.md) |
-| py-spy | [Legacy Python Profiler injection](operator-pyspy.md) |
-| Logging | [Log collection configuration injection](operator-logging.md) |
 
 ## Environment Variable Value References {#downwardapi}
 
@@ -398,10 +392,14 @@ Check the following in order:
 
 1. Whether the Pod was recreated after the configuration update.
 1. Whether its Namespace and Label match the same rule.
-1. Whether `admission.datakit/enabled` or a feature switch Annotation is `false`.
+1. Check whether the global `admission.datakit/enabled` switch or the feature switch is `false`. For Beacon, OpenTelemetry, or DDTrace, also check `admission.datakit/tracing.enabled`.
 1. When `check_annotation: true`, whether the correct version or configuration Annotation is present.
 1. Whether the Operator logs contain warnings about selectors, images, environment variables, or security context conflicts.
+
+If the Pod is stuck in initialization, inspect the init container events and logs. For an image pull failure, check the image address, node connectivity, and registry credentials.
 
 ### What Should I Consider on AWS EKS? {#aws-eks}
 
 The EKS control plane must be able to access port `9543` on the Operator webhook. If injection does not take effect, check whether the cluster security groups and network policies allow traffic in that direction.
+
+:material-bullhorn-outline: DDTrace is a tracing project initiated and open-sourced by Datadog. Copyright belongs to Datadog and other contributors. <<<custom_key.brand_name>>> supports DDTrace data ingestion. Use of DDTrace is subject to the applicable project's open-source license.

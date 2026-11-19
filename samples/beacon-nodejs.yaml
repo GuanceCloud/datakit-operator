@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: beacon-nodejs-demo
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: beacon-nodejs-demo
+  template:
+    metadata:
+      labels:
+        app: beacon-nodejs-demo
+        admission.datakit/beacon-language: nodejs
+      annotations:
+        admission.datakit/beacon.enabled: "true"
+        admission.datakit/otel.enabled: "false"
+        admission.datakit/ddtrace.enabled: "false"
+    spec:
+      containers:
+        - name: app
+          # Replace with your Node.js application image.
+          image: registry.example.com/apps/nodejs-demo:1.0.0

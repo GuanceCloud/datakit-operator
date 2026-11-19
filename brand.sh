@@ -36,6 +36,7 @@ fi
 
 if [ "$brand" = "guance" ]; then
 	sed -e "s,(@BRAND_DOMAIN),$guance_brand_domain,g" \
+		-e "s,(@CHART_SOURCE),datakit-operator --repo https://pubrepo.$guance_brand_domain/chartrepo/datakit-operator,g" \
 		templates/charts-README.template.md > charts/datakit-operator/README.md
 
 	sed -e "s,(@APP_VERSION),$app_version,g" \
@@ -58,6 +59,7 @@ if [ "$brand" = "guance" ]; then
 
 elif [ "$brand" = "truewatch" ]; then
 	sed -e "s,(@BRAND_DOMAIN),$truewatch_brand_domain,g" \
+		-e "s,(@CHART_SOURCE),datakit-operator --repo https://pubrepo.$truewatch_brand_domain/chartrepo/truewatch,g" \
 		templates/charts-README.template.md > charts/datakit-operator/README.md
 
 	sed -e "s,(@APP_VERSION),$app_version,g" \
@@ -80,6 +82,7 @@ elif [ "$brand" = "truewatch" ]; then
 
 elif [ "$brand" = "testing" ]; then
 	sed -e "s,(@BRAND_DOMAIN),$testing_brand_domain,g" \
+		-e "s,(@CHART_SOURCE),datakit-operator-testing/datakit-operator,g" \
 		templates/charts-README.template.md > charts/datakit-operator/README.md
 
 	sed -e "s,(@APP_VERSION),$app_version,g" \

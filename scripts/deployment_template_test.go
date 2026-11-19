@@ -8,9 +8,11 @@ package scripts
 import (
 	"encoding/json"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
+
+	appsv1 "k8s.io/api/apps/v1"
+	"sigs.k8s.io/yaml"
 
 	"gitlab.jiagouyun.com/cloudcare-tools/datakit-operator/config"
 )
@@ -27,24 +29,139 @@ func TestDeploymentTemplatesUseTracingDefaults(t *testing.T) {
 			cfg, rawConfig := readTemplateConfiguration(t, path)
 			configs = append(configs, rawConfig)
 
-			if len(cfg.AdmissionInject.DDTraces) != 1 {
-				t.Fatalf("default ddtraces must contain only Java, got %d rules", len(cfg.AdmissionInject.DDTraces))
+			if len(cfg.AdmissionInject.Beacons) != 1 {
+				t.Fatalf("default beacons must contain only Java, got %d rules", len(cfg.AdmissionInject.Beacons))
 			}
-			java := cfg.AdmissionInject.DDTraces[0]
+			java := cfg.AdmissionInject.Beacons[0]
 			if java.Language != "java" {
-				t.Fatalf("default DDTrace language = %q, want java", java.Language)
+				t.Fatalf("default Beacon language = %q, want java", java.Language)
 			}
-			if !reflect.DeepEqual(java.Namespaces, []string{"default"}) || len(java.Labels) != 0 {
-				t.Fatalf("default Java DDTrace selectors = namespaces %v, labels %v", java.Namespaces, java.Labels)
+			if len(cfg.AdmissionInject.DDTraces) != 0 {
+				t.Fatalf("default ddtraces must be empty, got %d rules", len(cfg.AdmissionInject.DDTraces))
 			}
 			if len(cfg.AdmissionInject.OTels) != 0 {
 				t.Fatalf("default otels must be empty, got %d rules", len(cfg.AdmissionInject.OTels))
+			}
+			if strings.Index(rawConfig, `"beacons"`) > strings.Index(rawConfig, `"otels"`) || strings.Index(rawConfig, `"otels"`) > strings.Index(rawConfig, `"ddtraces"`) {
+				t.Fatal("tracing configuration must recommend Beacon, OTel, then DDTrace")
+			}
+			if java.Image != readExportImage(t, "../export/config.env", "BeaconJavaImage") {
+				t.Fatalf("default Beacon image %q differs from documentation", java.Image)
+			}
+			if err := cfg.Setup(); err != nil {
+				t.Fatal(err)
+			}
+			if java.ImagePullPolicy.Value() != "IfNotPresent" {
+				t.Fatalf("default Beacon image pull policy = %q, want IfNotPresent", java.ImagePullPolicy.Value())
+			}
+			for _, sample := range []struct {
+				namespace string
+				language  string
+				want      bool
+			}{
+				{"default", "java", true},
+				{"default", "", false},
+				{"default", "nodejs", false},
+				{"default", "python", false},
+				{"nondefault", "java", false},
+				{"default-test", "java", false},
+				{"datakit", "java", false},
+			} {
+				podLabels := map[string]string{}
+				if sample.language != "" {
+					podLabels["admission.datakit/beacon-language"] = sample.language
+				}
+				matched, _ := cfg.AdmissionInject.Beacons.MatchesAll(sample.namespace, podLabels)
+				if matched != sample.want {
+					t.Errorf("default Beacon rule matched namespace %q and language %q: %t", sample.namespace, sample.language, matched)
+				}
+			}
+
+			envs := map[string]string{}
+			for _, env := range java.Envs {
+				envs[env.Key] = env.Value
+			}
+			for key, want := range map[string]string{
+				"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+				"OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
+				"OTEL_TRACES_EXPORTER":        "otlp", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none",
+				"OTEL_PROFILING_ENABLED": "false", "BEACON_SECURITY_ENABLED": "false",
+			} {
+				if envs[key] != want {
+					t.Errorf("default %s = %q, want %q", key, envs[key], want)
+				}
 			}
 		})
 	}
 
 	if len(configs) == len(paths) && configs[0] != configs[1] {
 		t.Fatal("Helm values and single-manifest templates must contain identical default JSON configuration")
+	}
+}
+
+func TestInjectionSampleMatchesRecommendedDefaults(t *testing.T) {
+	data, err := os.ReadFile("../samples/injection-config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample config.Configuration
+	if err := json.Unmarshal(data, &sample); err != nil {
+		t.Fatal(err)
+	}
+	defaults, _ := readTemplateConfiguration(t, "../templates/charts-values.template.yaml")
+	sampleRules, err := json.Marshal(sample.AdmissionInject.Beacons)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultRules, err := json.Marshal(defaults.AdmissionInject.Beacons)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sampleRules) != string(defaultRules) || len(sample.AdmissionInject.OTels) != 0 || len(sample.AdmissionInject.DDTraces) != 0 {
+		t.Fatal("sample must use the default Beacon rule and leave OTel/DDTrace empty")
+	}
+}
+
+func TestBeaconDeploymentSamples(t *testing.T) {
+	defaults, _ := readTemplateConfiguration(t, "../templates/charts-values.template.yaml")
+	if err := defaults.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	for _, language := range []string{"java", "nodejs", "python"} {
+		t.Run(language, func(t *testing.T) {
+			data, err := os.ReadFile("../samples/beacon-" + language + ".yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var deployment appsv1.Deployment
+			if err := yaml.UnmarshalStrict(data, &deployment); err != nil {
+				t.Fatal(err)
+			}
+
+			rules := defaults.AdmissionInject.Beacons
+			matched, _ := rules.MatchesAll(deployment.Namespace, deployment.Spec.Template.Labels)
+			if matched != (language == "java") {
+				t.Fatalf("unexpected match against the default Java rule: %t", matched)
+			}
+			if language != "java" {
+				data, err = os.ReadFile("../samples/beacon-" + language + ".json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var sample config.Configuration
+				if err := json.Unmarshal(data, &sample); err != nil {
+					t.Fatal(err)
+				}
+				if err := sample.Setup(); err != nil {
+					t.Fatal(err)
+				}
+				rules = append(sample.AdmissionInject.Beacons, rules...)
+			}
+			matched, found := rules.MatchesAll(deployment.Namespace, deployment.Spec.Template.Labels)
+			if !matched || len(found) != 1 || found[0].Language != language {
+				t.Fatalf("example must select only the %s Beacon rule", language)
+			}
+		})
 	}
 }
 
@@ -68,6 +185,11 @@ func TestFlameshotDocumentationImageMatchesDeploymentDefaults(t *testing.T) {
 
 func readExportImageTag(t *testing.T, path, key string) string {
 	t.Helper()
+	return imageTag(t, readExportImage(t, path, key))
+}
+
+func readExportImage(t *testing.T, path, key string) string {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
@@ -75,7 +197,7 @@ func readExportImageTag(t *testing.T, path, key string) string {
 	prefix := key + "="
 	for _, line := range strings.Split(string(data), "\n") {
 		if image, found := strings.CutPrefix(line, prefix); found {
-			return imageTag(t, image)
+			return image
 		}
 	}
 	t.Fatalf("%s does not define %s", path, key)

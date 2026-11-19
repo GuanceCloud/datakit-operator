@@ -10,22 +10,23 @@ DataKit Operator 通过 Kubernetes Admission Webhook 为新建 Pod 注入链路�
 
 ## 概述 {#overview}
 
-DataKit Operator 提供以下功能：
-
-| 功能 | 说明 |
-| --- | --- |
-| DDTrace 自动注入 | 支持 Java、Python、PHP 和 Node.js |
-| OpenTelemetry 自动注入 | 从 v1.9.0 开始支持 Java、Python 和 Node.js |
-| logfwd 注入 | 通过 Sidecar 采集未写入容器标准输出的文件日志 |
-| Flameshot 注入 | 动态采集应用 Profiling 数据 |
-| Profiler 注入 | 兼容旧版 async-profiler、py-spy 等注入方式 |
-| Logging 配置注入 | 添加 `datakit/logs` 注解以及对应的文件卷挂载 |
-| Cluster API | 代理查询集群内 Pod 数据，降低 DataKit 直接访问 API Server 的压力 |
-| 中心选举协调 | 使用 Kubernetes Lease 为集群内 DataKit 裁决 Collection Leader |
-
 注入发生在 Pod `CREATE` 阶段，不会修改已经运行的 Pod。修改 Operator 配置、注入镜像或工作负载注解后，需要重新创建 Pod 才能生效。
 
 Admission 采用 fail-open：注入失败时 Operator 会记录日志，但不会阻止业务 Pod 创建。部署清单中的 webhook 同时使用 `failurePolicy: Ignore`。
+
+### 功能与文档 {#supported-operator}
+
+| 功能 | 说明 |
+| --- | --- |
+| [Beacon 自动注入](operator-beacon.md) | 支持 Java、Node.js 和 Python |
+| [OpenTelemetry 自动注入](operator-otel.md) | 支持 Java、Node.js 和 Python |
+| [DDTrace 自动注入](operator-ddtrace.md) | 支持 Java、Node.js、Python 和 PHP |
+| [logfwd 注入](operator-logfwd.md) | 通过 Sidecar 采集未写入容器标准输出的文件日志 |
+| [Flameshot 注入](operator-flameshot.md) | 动态采集应用 Profiling 数据 |
+| [Profiler 注入](operator-asyncprofile.md) | 兼容旧版 async-profiler、[py-spy](operator-pyspy.md) 等注入方式 |
+| [Logging 配置注入](operator-logging.md) | 添加 `datakit/logs` 注解以及对应的文件卷挂载 |
+| [Cluster API](datakit-operator.md#cluster-api) | 代理查询集群内 Pod 数据，降低 DataKit 直接访问 API Server 的压力 |
+| [中心选举协调](datakit-operator.md#central-election) | 使用 Kubernetes Lease 为集群内 DataKit 裁决 Collection Leader |
 
 ## 先决条件 {#prerequisites}
 
@@ -76,9 +77,16 @@ Admission 采用 fail-open：注入失败时 Operator 会记录日志，但不�
 
     升级：
 
+    先导出自定义值。
+
     ```shell
-    helm -n datakit get values datakit-operator -a -o yaml > values.yaml
-    helm upgrade datakit-operator datakit-operator \
+    helm -n datakit get values datakit-operator -o yaml > values.yaml
+    ```
+
+    如需跟随新 Chart 的镜像版本，请移除旧的 `image.tag`。自定义 `configmap.jsonconfig` 会覆盖新 Chart 的默认规则。`helm get values` 默认只导出自定义值。若依赖旧 Chart 默认的 DDTrace Java 规则，请在升级前备份正在使用的 `jsonconfig`，并将该规则带入新配置。
+
+    ```shell
+    helm upgrade datakit-operator datakit-operator --reset-values \
         <<<% if custom_key.brand_key == 'guance' -%>>>
         --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
         <<<% else -%>>>
@@ -111,8 +119,9 @@ Operator 配置使用 JSON 格式。部署清单通常将配置保存在 ConfigM
     "server_listen": "0.0.0.0:9543",
     "log_level": "info",
     "admission_inject_v2": {
-        "ddtraces": [],
+        "beacons": [],
         "otels": [],
+        "ddtraces": [],
         "logfwds": [],
         "flameshots": [],
         "profilers": []
@@ -123,9 +132,11 @@ Operator 配置使用 JSON 格式。部署清单通常将配置保存在 ConfigM
 }
 ```
 
-上例仅展示配置结构。实际发布模板默认保留一条 Java DDTrace 规则，匹配 `default` 命名空间中的 Pod；`otels` 默认为空，不会自动开启 OpenTelemetry 注入。这个默认值是兼容已有部署的运行策略，并不代表 Operator 只能处理 Java。
+上例仅展示配置结构。发布模板中的 Java Beacon 规则只匹配 `default` 命名空间中带有 `admission.datakit/beacon-language=java` 标签的 Pod。`otels` 和 `ddtraces` 默认为空。
 
-Operator 不会自动识别业务容器的语言。DDTrace 还支持 Python、PHP 和 Node.js，OpenTelemetry 支持 Java、Python 和 Node.js；启用这些能力时，应根据 [DDTrace 自动注入](operator-ddtrace.md)和 [OpenTelemetry 自动注入](operator-otel.md)文档添加使用互斥语言标签的规则。
+Operator 不会自动识别容器语言。按[功能与文档](datakit-operator.md#supported-operator)选择探针。
+
+升级前备份现有 `jsonconfig`。保留 DDTrace 时，将旧 `ddtraces` 规则带入新配置，并关闭对应工作负载的 Beacon。保留 OTel 时，同样需要保留原规则。切换到 Beacon 时，先开启并验证 DataKit 的 `opentelemetry` 采集，再按语言标记并重建 Pod。
 
 旧版 `admission_inject` 配置仍然兼容。旧配置中有效的 `ddtrace`、`logfwd` 或 `profiler` 会分别覆盖对应的 v2 规则，升级时不要同时维护两套有效配置。
 
@@ -238,18 +249,16 @@ kubectl -n datakit rollout status deployment/datakit-operator
 
 Selector 数组中的空字符串、纯空白、非法 namespace 正则以及非法或空约束 label selector 都是无效项。Operator 启动时会记录 warning 并忽略无效项；如果某个已配置维度没有剩余的有效项，则禁用当前规则并继续检查后续规则。需要显式匹配全部命名空间时请使用 `"*"`。
 
-下面的规则只匹配 `production` 命名空间中带有 `admission.datakit/ddtrace-language=java` 标签的 Pod：
+下面的规则只匹配 `production` 命名空间中带有 `admission.datakit/beacon-language=java` 标签的 Pod：
 
 ```json
 {
     "namespace_selectors": ["^production$"],
-    "label_selectors": ["admission.datakit/ddtrace-language=java"]
+    "label_selectors": ["admission.datakit/beacon-language=java"]
 }
 ```
 
-同一 Pod 可能匹配多条 DDTrace 或 OTel 规则。Operator 按配置顺序选择第一条符合 annotation 条件的规则，选中后不会因语言、镜像或其他配置错误回退到后续规则。多语言规则应使用互斥标签。
-
-DDTrace 与 OTel 同时匹配时，DDTrace 优先；DDTrace 注入失败也不会回退到 OTel。
+探针按 Beacon → OpenTelemetry → DDTrace 的顺序选择。对同一种探针，使用配置顺序中首条满足 selector 和 annotation 的规则。选中后失败不回退。若从 Pod 配置中识别到已有探针，Operator 会跳过链路探针注入。用互斥标签区分语言。
 
 ### Annotation 配置 {#annotation-injection}
 
@@ -258,24 +267,19 @@ Annotation 需要添加到 Pod，或 Deployment 等控制器的 `.spec.template.
 | Annotation | 作用 |
 | --- | --- |
 | `admission.datakit/enabled` | 控制 Operator 的全部 Pod 变更，优先级最高 |
-| `admission.datakit/ddtrace.enabled` | 控制 DDTrace 注入 |
+| `admission.datakit/tracing.enabled` | 同时控制 Beacon、OTel 和 DDTrace。设为 `false` 时仍可注入 logfwd 等其他功能 |
+| `admission.datakit/beacon.enabled` | 控制 Beacon 注入 |
 | `admission.datakit/otel.enabled` | 控制 OTel 注入 |
+| `admission.datakit/ddtrace.enabled` | 控制 DDTrace 注入 |
 | `admission.datakit/logfwd.enabled` | 控制 logfwd 注入 |
 | `admission.datakit/flameshot.enabled` | 控制 Flameshot 注入 |
 | `admission.datakit/profiler.enabled` | 控制旧版 Profiler 注入 |
 
 这些开关注解使用宽松语义：只有能够解析为 `false` 的值才会禁用相应功能；注解缺失或无法解析时按 `true` 处理。即使显式设置为 `true`，Pod 仍需匹配对应配置规则。
 
-```yaml
-metadata:
-  annotations:
-    admission.datakit/ddtrace.enabled: "false"
-    admission.datakit/otel.enabled: "true"
-```
-
 ### `check_annotation` {#check-annotation-config}
 
-DDTrace、OTel、logfwd 和旧版 Profiler 规则支持 `check_annotation`：
+Beacon、OTel、DDTrace、logfwd 和旧版 Profiler 规则支持 `check_annotation`：
 
 | 值 | 行为 |
 | --- | --- |
@@ -286,25 +290,27 @@ DDTrace、OTel、logfwd 和旧版 Profiler 规则支持 `check_annotation`：
 
 | 功能 | `check_annotation: true` 时要求的 Annotation |
 | --- | --- |
-| DDTrace | `admission.datakit/<language>-lib.version` |
+| Beacon | `admission.datakit/beacon-<language>-lib.version` |
 | OTel | `admission.datakit/otel-<language>-lib.version` |
+| DDTrace | `admission.datakit/<language>-lib.version` |
 | Profiler | `admission.datakit/<language>-profiler.version` |
 | logfwd | `admission.datakit/logfwd.instances` |
 
-当 `check_annotation: true` 且 Pod 提供对应版本 annotation 时，DDTrace、OTel 和 Profiler 会替换规则中 `image` 的 tag，但不会改变镜像仓库和镜像名称。功能开关注解始终生效，不受 `check_annotation` 影响。
+当 `check_annotation: true` 且 Pod 提供对应版本 annotation 时，Beacon、OTel、DDTrace 和 Profiler 会替换规则中 `image` 的 tag，但不会改变镜像仓库和镜像名称。功能开关注解始终生效，不受 `check_annotation` 影响。
 
 ### 镜像拉取策略 {#image-pull-policy}
 
-`admission_inject_v2` 下的 DDTrace、OTel、logfwd、Flameshot 和 Profiler 规则支持 `image_pull_policy`，与 `image` 同级。合法值为 `Always`、`IfNotPresent` 和 `Never`，区分大小写；缺失、空值或错误值（包括错误的 JSON 值类型）均使用 `Always`，错误值会记录 warning。
+`admission_inject_v2` 下的 Beacon、OTel、DDTrace、logfwd、Flameshot 和 Profiler 规则支持 `image_pull_policy`，与 `image` 同级。合法值为 `Always`、`IfNotPresent` 和 `Never`，区分大小写；缺失、空值或错误值（包括错误的 JSON 值类型）均使用 `Always`，错误值会记录 warning。
 
-例如，将 `admission_inject_v2.ddtraces` 中对应的规则配置为：
+例如，将 `admission_inject_v2.beacons` 中对应的规则配置为：
 
 ```json
 {
-    "name": "ddtrace-java",
+    "name": "beacon-java",
     "language": "java",
-    "namespace_selectors": ["default"],
-    "image": "{{.DDTraceJavaImage}}",
+    "namespace_selectors": ["^default$"],
+    "label_selectors": ["admission.datakit/beacon-language=java"],
+    "image": "{{.BeaconJavaImage}}",
     "image_pull_policy": "IfNotPresent"
 }
 ```
@@ -312,18 +318,6 @@ DDTrace、OTel、logfwd 和旧版 Profiler 规则支持 `check_annotation`：
 `IfNotPresent` 在节点已有镜像时复用本地镜像；`Never` 要求节点预先拥有镜像。建议使用固定版本，避免同名可变标签继续使用缓存中的旧镜像。该配置仅控制新注入的容器，Helm 的 `image.pullPolicy` 仍只控制 Operator 自身的镜像。
 
 修改配置后重启 Operator，再重建业务 Pod。已有容器的策略不会被改写。废弃的 `admission_inject` 保持默认 `Always`；使用新配置时，需要移除会覆盖对应 v2 规则的有效旧配置。
-
-## 支持的注入功能列表 {#supported-operator}
-
-| 功能 | 文档 |
-| --- | --- |
-| DDTrace | [DDTrace 自动注入](operator-ddtrace.md) |
-| OpenTelemetry | [OpenTelemetry 自动注入](operator-otel.md) |
-| logfwd | [logfwd Sidecar 注入](operator-logfwd.md) |
-| Flameshot | [Flameshot 注入](operator-flameshot.md) |
-| async-profiler | [旧版 Java Profiler 注入](operator-asyncprofile.md) |
-| py-spy | [旧版 Python Profiler 注入](operator-pyspy.md) |
-| Logging | [日志采集配置注入](operator-logging.md) |
 
 ## 环境变量值引用 {#downwardapi}
 
@@ -398,10 +392,14 @@ admission.datakit/enabled: "false"
 
 1. Pod 是否为配置更新后重新创建的新 Pod。
 1. Namespace 和 Label 是否匹配同一条规则。
-1. `admission.datakit/enabled` 及功能开关注解是否为 `false`。
+1. 检查全局开关 `admission.datakit/enabled` 和对应功能开关是否为 `false`。排查 Beacon、OpenTelemetry 或 DDTrace 时，还要检查 `admission.datakit/tracing.enabled`。
 1. `check_annotation: true` 时，是否存在正确的版本或配置 annotation。
 1. Operator 日志中是否有 selector、镜像、环境变量或安全上下文冲突的 warning。
+
+如果 Pod 卡在 init 阶段，检查 init 容器的事件和日志。镜像拉取失败时，核对镜像地址、节点网络和仓库凭据。
 
 ### 在 AWS EKS 环境需要注意什么？ {#aws-eks}
 
 EKS 控制平面需要能够访问 Operator webhook 的 `9543` 端口。注入不生效时，请检查集群安全组和网络策略是否允许该方向的流量。
+
+:material-bullhorn-outline: DDTrace 是由 Datadog 发起并开源的链路追踪项目，相关著作权归 Datadog 及其他贡献者所有。<<<custom_key.brand_name>>>支持 DDTrace 的数据上报，具体使用遵循相应项目的开源许可证。

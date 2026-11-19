@@ -7,7 +7,6 @@ package injector
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 
 	"gitlab.jiagouyun.com/cloudcare-tools/datakit-operator/config"
@@ -15,7 +14,6 @@ import (
 	"gitlab.jiagouyun.com/cloudcare-tools/datakit-operator/pkg/manager"
 	"gitlab.jiagouyun.com/cloudcare-tools/datakit-operator/pkg/podcompare"
 	corev1 "k8s.io/api/core/v1"
-	k8sreflect "k8s.io/apimachinery/third_party/forked/golang/reflect"
 )
 
 const (
@@ -47,14 +45,18 @@ const (
 )
 
 func InjectOTelToPod(namespace, parent string, pod *corev1.Pod) (bool, error) {
+	return injectTracing(namespace, parent, pod, false, injectOTelToPod)
+}
+
+func injectOTelToPod(namespace, parent string, pod *corev1.Pod) (bool, bool, error) {
 	if pod == nil {
-		return false, fmt.Errorf("cannot inject otel-lib into nil pod")
+		return false, false, fmt.Errorf("cannot inject otel-lib into nil pod")
 	}
 
 	before := pod.DeepCopy()
 	r := &otelResource{namespace: namespace, parent: parent, pod: pod}
-	r.process()
-	return podcompare.Changed(before, pod), nil
+	selected := r.process()
+	return selected, podcompare.Changed(before, pod), nil
 }
 
 type otelResource struct {
@@ -63,36 +65,44 @@ type otelResource struct {
 	pod       *corev1.Pod
 }
 
-func (r *otelResource) process() {
+func (r *otelResource) process() bool {
 	if r.pod.Namespace != "" {
 		r.namespace = r.pod.Namespace
 	}
 
 	if !CheckAnnotationIsTrue(r.pod.GetAnnotations(), otelEnabledAnnotationKey) {
 		log.Debugf("otel annotation disabled: pod=%s, namespace=%s", r.parent, r.namespace)
-		return
+		return false
 	}
 
 	matched, rules := otelMatchAllNamespaceOrLabelsForConfig(r.namespace, r.pod.GetLabels())
 	if !matched || len(rules) == 0 {
-		return
+		return false
 	}
 
 	rule, imageVersion := selectOTelRule(rules, r.pod.GetAnnotations())
 	if rule == nil {
-		return
+		return false
 	}
 	r.warnIfMultipleRulesMatched(rules, rule)
 	ruleLanguage := language(rule.Language)
 	library, supported := r.libraryForLanguage(ruleLanguage)
 	if !supported {
 		log.Warnf("otel language not supported: pod=%s, namespace=%s, rule=%s, language=%s", r.parent, r.namespace, rule.Name, rule.Language)
-		return
+		return true
 	}
 
 	image := rule.Image
 	if imageVersion != "" {
 		image = replaceImageVersion(image, imageVersion)
+	}
+	if strings.TrimSpace(rule.Image) == "" || len(r.pod.Spec.Containers) == 0 {
+		log.Warnf("otel inject skipped: pod=%s, rule=%s, reason=missing image or application containers", r.parent, rule.Name)
+		return true
+	}
+	if err := validateTracingStartup(r.pod, ruleLanguage); err != nil {
+		log.Warnf("otel inject skipped: pod=%s, namespace=%s, rule=%s, reason=%v", r.parent, r.namespace, rule.Name, err)
+		return true
 	}
 	initContainer := r.initContainer(rule, image, library)
 	if runAsNonRootWithoutNonRootUser(r.pod.Spec.SecurityContext, initContainer.SecurityContext) {
@@ -108,11 +118,11 @@ func (r *otelResource) process() {
 			rule.Language,
 			image,
 		)
-		return
+		return true
 	}
-	if err := library.validate(rule.Image, &initContainer); err != nil {
+	if err := library.validate(); err != nil {
 		log.Warnf("otel inject skipped: pod=%s, namespace=%s, rule=%s, reason=%v", r.parent, r.namespace, rule.Name, err)
-		return
+		return true
 	}
 
 	log.Infof("otel injection started: pod=%s, namespace=%s, language=%s, rule=%s", r.parent, r.namespace, rule.Language, rule.Name)
@@ -127,6 +137,7 @@ func (r *otelResource) process() {
 		container.Env = manager.AddOrUpdateEnvVars(container.Env, envs, manager.KeepExistingEnvVar)
 	}
 	log.Infof("otel injection completed: pod=%s, namespace=%s, image=%s, rule=%s", r.parent, r.namespace, image, rule.Name)
+	return true
 }
 
 func runAsNonRootWithoutNonRootUser(podSecurityContext *corev1.PodSecurityContext, containerSecurityContext *corev1.SecurityContext) bool {
@@ -151,7 +162,7 @@ func runAsNonRootWithoutNonRootUser(podSecurityContext *corev1.PodSecurityContex
 type otelLibrary struct {
 	mountPath string
 	command   []string
-	validate  func(string, *corev1.Container) error
+	validate  func() error
 	inject    func()
 }
 
@@ -204,11 +215,7 @@ func (r *otelResource) warnIfMultipleRulesMatched(rules []*config.OTelRule, sele
 	)
 }
 
-func (r *otelResource) validatePythonInjection(configuredImage string, desiredInitContainer *corev1.Container) error {
-	if err := r.validateCommonInjection(configuredImage, desiredInitContainer, otelPythonMountPath); err != nil {
-		return err
-	}
-
+func (r *otelResource) validatePythonInjection() error {
 	for _, container := range r.pod.Spec.Containers {
 		pythonPathCount := 0
 		for idx := range container.Env {
@@ -223,12 +230,12 @@ func (r *otelResource) validatePythonInjection(configuredImage string, desiredIn
 			if env.ValueFrom != nil {
 				return fmt.Errorf("container %q has %s defined via ValueFrom", container.Name, otelPythonPathKey)
 			}
-			if containsPythonPathComponent(env.Value, ddtraceMountPath) {
+			if containsPathComponent(env.Value, ddtraceMountPath) {
 				return fmt.Errorf("container %q already uses the Datadog Python library", container.Name)
 			}
 			if !isOTelPythonPathInjected(env.Value) &&
-				(containsPythonPathComponent(env.Value, otelPythonPathPrefix) ||
-					containsPythonPathComponent(env.Value, otelPythonMountPath)) {
+				(containsPathComponent(env.Value, otelPythonPathPrefix) ||
+					containsPathComponent(env.Value, otelPythonMountPath)) {
 				return fmt.Errorf("container %q has an incompatible OpenTelemetry %s", container.Name, otelPythonPathKey)
 			}
 		}
@@ -236,11 +243,7 @@ func (r *otelResource) validatePythonInjection(configuredImage string, desiredIn
 	return nil
 }
 
-func (r *otelResource) validateNodeJSInjection(configuredImage string, desiredInitContainer *corev1.Container) error {
-	if err := r.validateCommonInjection(configuredImage, desiredInitContainer, otelNodeJSMountPath); err != nil {
-		return err
-	}
-
+func (r *otelResource) validateNodeJSInjection() error {
 	for _, container := range r.pod.Spec.Containers {
 		nodeOptionsCount := 0
 		for idx := range container.Env {
@@ -255,8 +258,8 @@ func (r *otelResource) validateNodeJSInjection(configuredImage string, desiredIn
 			if env.ValueFrom != nil {
 				return fmt.Errorf("container %q has %s defined via ValueFrom", container.Name, otelNodeJSOptionsKey)
 			}
-			if strings.Contains(env.Value, ddtraceMountPath) || containsDatadogNodeJSRequire(env.Value) {
-				return fmt.Errorf("container %q already uses the Datadog Node.js library", container.Name)
+			if strings.Contains(env.Value, ddtraceMountPath) || hasNodeTracingPreload(env.Value, true) {
+				return fmt.Errorf("container %q already has a Node.js tracing preload", container.Name)
 			}
 			requireCount := countNodeJSRequireOptions(env.Value)
 			pathCount := strings.Count(env.Value, strings.TrimPrefix(otelNodeJSMountPath, "/"))
@@ -268,107 +271,7 @@ func (r *otelResource) validateNodeJSInjection(configuredImage string, desiredIn
 	return nil
 }
 
-func (r *otelResource) validateCommonInjection(configuredImage string, desiredInitContainer *corev1.Container, mountPath string) error {
-	if strings.TrimSpace(configuredImage) == "" {
-		return fmt.Errorf("image is empty")
-	}
-	if len(r.pod.Spec.Containers) == 0 {
-		return fmt.Errorf("pod has no application containers")
-	}
-
-	for idx := range r.pod.Spec.InitContainers {
-		container := &r.pod.Spec.InitContainers[idx]
-		switch container.Name {
-		case ddtraceInitContainerName:
-			return fmt.Errorf("datadog init container %q already exists", ddtraceInitContainerName)
-		case otelInitContainerName:
-			if !otelInitContainerCompatible(container, desiredInitContainer) {
-				return fmt.Errorf("init container %q already exists with incompatible configuration", otelInitContainerName)
-			}
-		}
-	}
-
-	for idx := range r.pod.Spec.Volumes {
-		volume := &r.pod.Spec.Volumes[idx]
-		if volume.Name == otelVolumeName && volume.EmptyDir == nil {
-			return fmt.Errorf("volume %q already exists and is not an EmptyDir", otelVolumeName)
-		}
-	}
-
-	for _, container := range r.pod.Spec.Containers {
-		for _, mount := range container.VolumeMounts {
-			if mount.MountPath == ddtraceMountPath || strings.TrimSuffix(mount.MountPath, "/") == ddtraceMountPath {
-				return fmt.Errorf("container %q already uses the Datadog library mount path", container.Name)
-			}
-			usesOTelName := mount.Name == otelVolumeName
-			usesOTelPath := mount.MountPath == mountPath
-			if usesOTelName != usesOTelPath {
-				return fmt.Errorf("container %q has an incompatible volume mount using name %q or path %q", container.Name, otelVolumeName, mountPath)
-			}
-			if usesOTelName && (mount.SubPath != "" || mount.SubPathExpr != "") {
-				return fmt.Errorf("container %q has an incompatible volume mount using SubPath or SubPathExpr", container.Name)
-			}
-		}
-	}
-	return nil
-}
-
-func otelInitContainerCompatible(existing, desired *corev1.Container) bool {
-	if existing.Image != desired.Image ||
-		!reflect.DeepEqual(existing.Command, desired.Command) ||
-		!reflect.DeepEqual(existing.Args, desired.Args) ||
-		existing.ImagePullPolicy != desired.ImagePullPolicy ||
-		!reflect.DeepEqual(existing.Resources, desired.Resources) {
-		return false
-	}
-	if !securityContextCompatible(desired.SecurityContext, existing.SecurityContext) {
-		return false
-	}
-
-	desiredMount, desiredFound := otelInitVolumeMount(desired.VolumeMounts)
-	if !desiredFound {
-		return false
-	}
-
-	ownedMountCount := 0
-	for idx := range existing.VolumeMounts {
-		mount := &existing.VolumeMounts[idx]
-		if mount.Name != desiredMount.Name && mount.MountPath != desiredMount.MountPath {
-			continue
-		}
-		ownedMountCount++
-		if !reflect.DeepEqual(mount, desiredMount) {
-			return false
-		}
-	}
-	return ownedMountCount == 1
-}
-
-func securityContextCompatible(desired, existing *corev1.SecurityContext) bool {
-	if desired == nil {
-		return true
-	}
-	if existing == nil {
-		return false
-	}
-	return k8sreflect.Equalities{}.DeepDerivative(desired, existing)
-}
-
-func otelInitVolumeMount(mounts []corev1.VolumeMount) (*corev1.VolumeMount, bool) {
-	var result *corev1.VolumeMount
-	for idx := range mounts {
-		if mounts[idx].Name != otelVolumeName {
-			continue
-		}
-		if result != nil {
-			return nil, false
-		}
-		result = &mounts[idx]
-	}
-	return result, result != nil
-}
-
-func containsPythonPathComponent(value, path string) bool {
+func containsPathComponent(value, path string) bool {
 	for _, component := range strings.Split(value, ":") {
 		if component == path || component == path+"/" {
 			return true
@@ -396,11 +299,7 @@ func isOTelPythonPathInjected(value string) bool {
 	return prefixCount == 1 && suffixCount == 1
 }
 
-func (r *otelResource) validateJavaInjection(configuredImage string, desiredInitContainer *corev1.Container) error {
-	if err := r.validateCommonInjection(configuredImage, desiredInitContainer, otelJavaMountPath); err != nil {
-		return err
-	}
-
+func (r *otelResource) validateJavaInjection() error {
 	for _, container := range r.pod.Spec.Containers {
 		javaToolOptionsCount := 0
 		for idx := range container.Env {
@@ -549,25 +448,50 @@ func countNodeJSRequireOptions(value string) int {
 	return count
 }
 
-func containsDatadogNodeJSRequire(value string) bool {
-	fields := strings.Fields(value)
+func hasNodeTracingPreload(value string, rejectAmbiguous bool) bool {
+	if !strings.Contains(value, "-") {
+		return false
+	}
+	fields, err := splitStartupOptions(value)
+	return hasNodeTracingPreloadArgs(fields, nil) || rejectAmbiguous && err != nil
+}
+
+func hasNodeTracingPreloadArgs(fields []string, shellEnv map[string]string) bool {
 	for idx := 0; idx < len(fields); idx++ {
 		var target string
 		switch {
-		case fields[idx] == "--require" || fields[idx] == "-r":
+		case fields[idx] == "--require" || fields[idx] == "-r" || fields[idx] == "--import":
 			if idx+1 < len(fields) {
 				target = fields[idx+1]
 				idx++
 			}
 		case strings.HasPrefix(fields[idx], "--require="):
 			target = strings.TrimPrefix(fields[idx], "--require=")
+		case strings.HasPrefix(fields[idx], "--import="):
+			target = strings.TrimPrefix(fields[idx], "--import=")
 		case strings.HasPrefix(fields[idx], "-r="):
 			target = strings.TrimPrefix(fields[idx], "-r=")
 		}
 
-		target = strings.TrimSuffix(strings.Trim(target, `"'`), ".js")
-		if target == ddNodeJSInitModule || strings.HasSuffix(target, "/node_modules/"+ddNodeJSInitModule) {
+		target = strings.Trim(target, `"' `)
+		if shellEnv != nil && strings.HasPrefix(target, "$") && shellEnvReference.FindString(target) == target {
+			target = shellEnv[strings.Trim(target[1:], "{}")]
+		}
+		if target == "@beacon-observability/nodejs/register.mjs" || strings.HasSuffix(target, "/node_modules/@beacon-observability/nodejs/register.mjs") ||
+			strings.HasSuffix(target, "/node_modules/@beacon-observability/nodejs/build/src/register.js") {
 			return true
+		}
+		target = strings.TrimSuffix(target, ".js")
+		if target == strings.TrimSuffix(otelNodeJSRequirePath, ".js") {
+			return true
+		}
+		for _, module := range []string{
+			ddNodeJSInitModule, "dd-trace/initialize.mjs", "dd-trace/register",
+			"@opentelemetry/auto-instrumentations-node/register", "@beacon-observability/nodejs/register",
+		} {
+			if target == module || strings.HasSuffix(target, "/node_modules/"+module) {
+				return true
+			}
 		}
 	}
 	return false

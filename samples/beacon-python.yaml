@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: beacon-python-demo
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: beacon-python-demo
+  template:
+    metadata:
+      labels:
+        app: beacon-python-demo
+        admission.datakit/beacon-language: python
+      annotations:
+        admission.datakit/beacon.enabled: "true"
+        admission.datakit/otel.enabled: "false"
+        admission.datakit/ddtrace.enabled: "false"
+    spec:
+      containers:
+        - name: app
+          # Replace with your Python application image.
+          image: registry.example.com/apps/python-demo:1.0.0

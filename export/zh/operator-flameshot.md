@@ -58,7 +58,7 @@ DataKit Operator 从 [:octicons-tag-24: v1.8.0](operator-changelog.md#cl-1.8.0) 
 | `label_selectors` | Pod Label Selector 数组 |
 | `image` | Flameshot Sidecar 镜像 |
 | `envs` | Sidecar 环境变量 |
-| `processes` | 必填且不能为空；进程匹配和采集策略的 JSON 数组字符串 |
+| `processes` | **必填**且不能为空；进程匹配和采集策略的 JSON 数组字符串 |
 | `enable_prometheus_annotations` | 是否自动添加 Flameshot 指标采集 Annotation，默认 `false` |
 | `resources` | Sidecar 资源配置；缺失或非法时使用默认值 |
 

@@ -6,7 +6,7 @@ DataKit Operator 在 Pod 创建时注入 DDTrace 自动探针，支持 Java、Py
 
 使用前，请先[安装 DataKit Operator](datakit-operator.md#install)，并确认业务容器可以访问 DataKit 的 Trace 接收地址。
 
-发布模板默认保留一条 Java DDTrace 规则，匹配 `default` 命名空间中的所有 Pod。这是为了兼容已有部署，并不代表只支持 Java。Operator 不会自动识别业务容器的语言；配置 Python、PHP 或 Node.js 时，需要同时把默认 Java 规则改成使用互斥语言标签，否则它会先匹配这些 Pod，使后续语言规则无法生效。
+在 `admission_inject_v2.ddtraces` 中添加规则。若同一工作负载也匹配其他探针，参见[探针选择](operator-ddtrace.md#check-annotation-config)。
 
 ### 支持范围与镜像 {#ddtrace-lib-image-selection}
 
@@ -28,7 +28,7 @@ PHP init Container 会复制对应 libc 的 loader 配置。业务进程启动�
 
 ### 配置规则 {#ddtrace-config}
 
-下面的配置同时包含 Java、Python、PHP 和 Node.js 规则。编辑现有 `jsonconfig` 时，将其中的 `ddtraces` 数组整体替换到 `admission_inject_v2.ddtraces`，保留 `admission_inject_v2` 下的其他配置。不要把这些规则直接追加到发布模板的默认 Java 规则之后，否则默认规则会优先匹配。
+下面的配置同时包含 Java、Python、PHP 和 Node.js 规则。编辑现有 `jsonconfig` 时，将整个 `ddtraces` 数组替换到 `admission_inject_v2.ddtraces`，保留其他配置。
 
 所有规则使用 `"namespace_selectors": ["*"]`，但只有带对应语言标签的 Pod 才会匹配，因此可以跨 Namespace 使用而不会自动注入未标记的 Pod。示例中的 Python 镜像适用于 Python 3.9 到 3.14，PHP 使用 `linux-gnu`，Node.js 镜像适用于 Node.js 18 到 25；其他运行时需要根据前表替换镜像或 `php_loader_flavor`。
 
@@ -186,7 +186,9 @@ Selector、Annotation、默认资源以及环境变量引用的通用规则，�
 | PHP | 挂载 `/datadog-lib`，配置 `DD_LOADER_PACKAGE_PATH` 和 `PHP_INI_SCAN_DIR`，加载 `dd_library_loader.ini` |
 | Node.js | 挂载 `/datadog-lib`，向 `NODE_OPTIONS` 追加 `--require=/datadog-lib/node_modules/dd-trace/init` |
 
-Operator 会保留业务容器中已有的同名启动参数。若 `JAVA_TOOL_OPTIONS`、`PYTHONPATH`、`PHP_INI_SCAN_DIR` 或 `NODE_OPTIONS` 使用 Kubernetes `valueFrom`，Operator 无法安全合并字符串，会跳过整个 DDTrace 注入并记录 warning，避免只留下无效的 init Container。
+Operator 会保留已有的普通字符串启动参数。如果 `JAVA_TOOL_OPTIONS`、`PYTHONPATH`、`PHP_INI_SCAN_DIR` 或 `NODE_OPTIONS` 使用 `valueFrom`，会跳过 DDTrace 注入并记录原因。
+
+如果其他 webhook 移除了 DDTrace Java 的 `-javaagent` 参数，Operator 再次处理该 Pod 时会尝试补回。init Container 的镜像必须与当前匹配的 Java 规则一致，且 init Container 和业务容器必须在 `/datadog-lib` 挂载同一个 DDTrace EmptyDir 卷。补回参数时会保留已有 JVM 选项。任一业务容器已配置其他链路探针时，整个 Pod 跳过补回。若仅某个容器的 JVM 选项来自 `valueFrom`，只跳过该容器。
 
 规则中的普通环境变量不会覆盖业务容器已有的同名变量。`DD_TAGS` 是例外：当两边都是普通字符串时，Operator 会合并标签。
 
@@ -205,7 +207,9 @@ Operator 会保留业务容器中已有的同名启动参数。若 `JAVA_TOOL_OP
 
 版本值只会替换规则 `image` 的 tag，不会改变镜像仓库或名称。因此它只能用于切换同一镜像的版本。
 
-如果多条 DDTrace 规则同时匹配，Operator 按配置顺序使用第一条符合 annotation 条件的规则。DDTrace 与 OpenTelemetry 同时匹配时，DDTrace 优先；DDTrace 已选中但注入失败时不会回退到 OpenTelemetry。不要为同一 Pod 同时启用两种自动探针。
+优先级、互斥和开关见[注入规则](datakit-operator.md#datakit-operator-inject)。
+
+使用 DDTrace 时，设置 `admission.datakit/beacon.enabled: "false"` 和 `admission.datakit/otel.enabled: "false"`，避免更高优先级的规则先匹配。
 
 ## Deployment 示例 {#anno-demo}
 
@@ -227,6 +231,8 @@ spec:
         app: java-demo
         admission.datakit/ddtrace-language: java
       annotations:
+        admission.datakit/beacon.enabled: "false"
+        admission.datakit/otel.enabled: "false"
         admission.datakit/ddtrace.enabled: "true"
     spec:
       containers:
@@ -254,8 +260,9 @@ kubectl logs -n datakit deployment/datakit-operator
 
 常见问题：
 
-- 已运行的 Pod 没有变化：重新创建 Pod；Operator 只处理 `CREATE`。
-- 没有注入：检查 Namespace、Label 和 `check_annotation` 是否同时满足。
-- init Container 拉取失败：检查规则中的镜像地址、凭证和集群网络。
+未注入或 init 容器失败时，见[通用排查](datakit-operator.md#debug)。
+
 - init Container 成功但没有 Trace：检查业务进程是否保留注入的启动环境，以及 `DD_AGENT_HOST`、`DD_TRACE_AGENT_PORT` 是否可达。
 - PHP 启动失败：确认业务镜像使用 glibc 还是 musl，并设置正确的 `php_loader_flavor`。
+
+:material-bullhorn-outline: DDTrace 是由 Datadog 发起并开源的链路追踪项目，相关著作权归 Datadog 及其他贡献者所有。<<<custom_key.brand_name>>>支持 DDTrace 的数据上报，具体使用遵循相应项目的开源许可证。

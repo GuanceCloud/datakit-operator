@@ -6,7 +6,7 @@ DataKit Operator は Pod の作成時に DDTrace 自動計装を注入し、Java
 
 使用前に [DataKit Operator をインストール](datakit-operator.md#install)し、アプリケーションコンテナから DataKit の Trace 受信アドレスへアクセスできることを確認してください。
 
-配布テンプレートでは、デフォルトで Java DDTrace ルールを 1 つだけ残し、`default` Namespace のすべての Pod に一致させています。これは既存のデプロイとの互換性を維持するためであり、Java だけをサポートするという意味ではありません。Operator はアプリケーションコンテナの言語を自動検出しません。Python、PHP、または Node.js を設定する場合は、デフォルトの Java ルールも相互排他的な言語ラベルを使用するように変更してください。変更しない場合、そのルールが先に Pod に一致し、後続の言語ルールが有効になりません。
+`admission_inject_v2.ddtraces` にルールを追加してください。他のエージェントにも一致する場合は[エージェントの選択](operator-ddtrace.md#check-annotation-config)を参照してください。
 
 ### サポート範囲とイメージ {#ddtrace-lib-image-selection}
 
@@ -28,7 +28,7 @@ PHP init Container は、対応する libc の loader 設定をコピーしま�
 
 ### ルールの設定 {#ddtrace-config}
 
-次の設定には Java、Python、PHP、および Node.js のルールがすべて含まれています。既存の `jsonconfig` を編集する場合は、この `ddtraces` 配列全体で `admission_inject_v2.ddtraces` を置き換え、`admission_inject_v2` 配下のその他の設定は維持してください。配布テンプレートのデフォルト Java ルールの後ろにこれらのルールをそのまま追加しないでください。デフォルトルールが先に一致します。
+以下の設定には Java、Python、PHP、Node.js のルールが含まれます。既存の `jsonconfig` を編集する際は、`admission_inject_v2.ddtraces` 全体をこの `ddtraces` 配列で置き換え、他の設定を保持してください。
 
 すべてのルールで `"namespace_selectors": ["*"]` を使用しますが、対応する言語ラベルを持つ Pod だけが一致します。そのため、ラベルのない Pod に自動注入することなく、Namespace をまたいで利用できます。サンプルの Python イメージは Python 3.9～3.14、PHP は `linux-gnu`、Node.js イメージは Node.js 18～25 向けです。その他のランタイムでは、前の表に従ってイメージまたは `php_loader_flavor` を変更してください。
 
@@ -186,7 +186,9 @@ Selector、Annotation、デフォルトリソース、および環境変数参�
 | PHP | `/datadog-lib` をマウントし、`DD_LOADER_PACKAGE_PATH` と `PHP_INI_SCAN_DIR` を設定して `dd_library_loader.ini` を読み込み |
 | Node.js | `/datadog-lib` をマウントし、`NODE_OPTIONS` に `--require=/datadog-lib/node_modules/dd-trace/init` を追加 |
 
-Operator は、アプリケーションコンテナにある同名の起動パラメーターを維持します。`JAVA_TOOL_OPTIONS`、`PYTHONPATH`、`PHP_INI_SCAN_DIR`、または `NODE_OPTIONS` が Kubernetes の `valueFrom` を使用している場合、文字列を安全にマージできないため、Operator は DDTrace の注入全体をスキップして warning を記録します。これにより、無効な init Container だけが残ることを防ぎます。
+Operator は既存の文字列の起動オプションを維持します。`JAVA_TOOL_OPTIONS`、`PYTHONPATH`、`PHP_INI_SCAN_DIR`、`NODE_OPTIONS` のいずれかが `valueFrom` を使用する場合は、DDTrace 注入をスキップして理由を記録します。
+
+別の webhook が DDTrace Java の `-javaagent` を削除した場合、Operator は再呼び出し時にこのオプションを復元できます。init Container のイメージが選択された Java ルールと一致し、init Container とアプリケーションコンテナが同じ DDTrace の EmptyDir ボリュームを `/datadog-lib` にマウントしている必要があります。既存の JVM オプションは維持されます。いずれかのアプリケーションコンテナに別のトレーシングエージェントが設定されている場合は、Pod 全体で復元をスキップします。特定のコンテナだけが `valueFrom` から JVM オプションを取得している場合は、そのコンテナだけをスキップします。
 
 ルール内の通常の環境変数は、アプリケーションコンテナにある同名の変数を上書きしません。`DD_TAGS` は例外で、両方が通常の文字列の場合は Operator がタグをマージします。
 
@@ -205,7 +207,9 @@ Operator は、アプリケーションコンテナにある同名の起動パ�
 
 バージョン値で置き換わるのは、ルール内の `image` の tag だけです。イメージのレジストリや名前は変更されないため、同じイメージのバージョン切り替えにだけ使用できます。
 
-複数の DDTrace ルールが一致する場合、Operator は設定順に、annotation 条件を満たす最初のルールを使用します。DDTrace と OpenTelemetry の両方に一致する場合は DDTrace が優先され、DDTrace の選択後に注入が失敗しても OpenTelemetry へはフォールバックしません。同じ Pod で2種類の自動計装を同時に有効にしないでください。
+優先順位、相互排他、スイッチは[注入ルール](datakit-operator.md#datakit-operator-inject)を参照してください。
+
+DDTrace のワークロードでは `admission.datakit/beacon.enabled: "false"` と `admission.datakit/otel.enabled: "false"` を設定し、優先順位の高いルールが先に選択されるのを防ぎます。
 
 ## Deployment の例 {#anno-demo}
 
@@ -227,6 +231,8 @@ spec:
         app: java-demo
         admission.datakit/ddtrace-language: java
       annotations:
+        admission.datakit/beacon.enabled: "false"
+        admission.datakit/otel.enabled: "false"
         admission.datakit/ddtrace.enabled: "true"
     spec:
       containers:
@@ -254,8 +260,9 @@ kubectl logs -n datakit deployment/datakit-operator
 
 主な問題：
 
-- 実行中の Pod が変わらない：Pod を再作成してください。Operator が処理するのは `CREATE` だけです。
-- 注入されない：Namespace、Label、および `check_annotation` の条件をすべて満たしていることを確認してください。
-- init Container の pull に失敗する：ルール内のイメージアドレス、認証情報、およびクラスターネットワークを確認してください。
+注入されない場合や init コンテナが失敗する場合は[共通のトラブルシューティング](datakit-operator.md#debug)を参照してください。
+
 - init Container は成功するが Trace がない：アプリケーションプロセスが注入された起動環境を維持していることと、`DD_AGENT_HOST` および `DD_TRACE_AGENT_PORT` へ接続できることを確認してください。
 - PHP の起動に失敗する：アプリケーションイメージが glibc と musl のどちらを使用しているかを確認し、正しい `php_loader_flavor` を設定してください。
+
+:material-bullhorn-outline: DDTrace は Datadog が開始し、オープンソースとして公開したトレーシングプロジェクトです。著作権は Datadog およびその他の貢献者に帰属します。<<<custom_key.brand_name>>> は DDTrace のデータ受信をサポートしています。DDTrace の使用には、該当プロジェクトのオープンソースライセンスが適用されます。

@@ -26,7 +26,9 @@ const (
 	ddtraceDDTagsKey  = "DD_TAGS"
 
 	javaToolOptionsKey  = "JAVA_TOOL_OPTIONS"
-	javaAgentOption     = "-javaagent:/datadog-lib/dd-java-agent.jar"
+	phpIniScanDirKey    = "PHP_INI_SCAN_DIR"
+	ddJavaAgentPath     = ddtraceMountPath + "/dd-java-agent.jar"
+	javaAgentOption     = "-javaagent:" + ddJavaAgentPath
 	phpDefaultINIPath   = "/usr/local/etc/php/conf.d"
 	phpLoaderFileName   = "dd_library_loader.ini"
 	phpLoaderFlavorGNU  = "linux-gnu"
@@ -34,8 +36,7 @@ const (
 )
 
 func InjectDDTraceToPod(namespace, parent string, pod *corev1.Pod) (bool, error) {
-	_, changed, err := injectDDTraceToPod(namespace, parent, pod)
-	return changed, err
+	return injectTracing(namespace, parent, pod, true, injectDDTraceToPod)
 }
 
 func injectDDTraceToPod(namespace, parent string, pod *corev1.Pod) (bool, bool, error) {
@@ -58,6 +59,9 @@ type ddtraceResource struct {
 }
 
 func newDDTraceResource(namespace, parent string, pod *corev1.Pod) *ddtraceResource {
+	if pod.Namespace != "" {
+		namespace = pod.Namespace
+	}
 	return &ddtraceResource{
 		namespace: namespace,
 		parent:    parent,
@@ -66,25 +70,12 @@ func newDDTraceResource(namespace, parent string, pod *corev1.Pod) *ddtraceResou
 }
 
 func (r *ddtraceResource) process() bool {
-	if r.pod.Namespace != "" {
-		r.namespace = r.pod.Namespace
-	}
-
 	should, rule, imageVersion := r.getMatchingRule()
 	if !should || rule == nil {
 		return false
 	}
 
 	lang := language(rule.Language)
-	if manager.NewContainerManager(r.pod).ContainsInitContainer(ddtraceInitContainerName) {
-		if lang == java {
-			r.repairJavaAgentEnv()
-		} else {
-			log.Debugf("ddtrace init container already exists: pod=%s, language=%s", r.parent, rule.Language)
-		}
-		return true
-	}
-
 	log.Infof("ddtrace injection started: pod=%s, namespace=%s, language=%s, rule=%s", r.parent, r.namespace, rule.Language, rule.Name)
 
 	var lib ddtraceLibrary
@@ -99,6 +90,11 @@ func (r *ddtraceResource) process() bool {
 		lib = &ddtraceNodejs{}
 	default:
 		log.Warnf("ddtrace language not supported: lang=%s pod=%s", rule.Language, r.parent)
+		return true
+	}
+
+	if err := validateTracingStartup(r.pod, lang); err != nil {
+		log.Warnf("ddtrace inject skipped: pod=%s, rule=%s, reason=%v", r.parent, rule.Name, err)
 		return true
 	}
 
@@ -139,11 +135,6 @@ func (r *ddtraceResource) getMatchingRule() (matched bool, ruleConfig *config.DD
 		log.Debugf("ddtrace annotation disabled: pod=%s", r.parent)
 		return false, nil, ""
 	}
-	if manager.NewContainerManager(r.pod).ContainsInitContainer(otelInitContainerName) {
-		log.Warnf("ddtrace inject skipped: pod=%s, namespace=%s, reason=otel init container already exists", r.parent, r.namespace)
-		return false, nil, ""
-	}
-
 	matched, rules := ddtraceMatchAllNamespaceOrLabelsForConfig(r.namespace, r.pod.GetLabels())
 	if !matched || len(rules) == 0 {
 		return false, nil, ""
@@ -168,55 +159,40 @@ func (r *ddtraceResource) getMatchingRule() (matched bool, ruleConfig *config.DD
 	return false, nil, ""
 }
 
-func (r *ddtraceResource) repairJavaAgentEnv() {
-	if !manager.NewVolumeManager(r.pod).IsEmptyDirVolume(ddtraceVolumeName) {
-		log.Warnf("ddtrace java env repair skipped: pod=%s, reason=volume_missing_or_invalid", r.parent)
-		return
+// On reinvocation only restore the Java option in containers that still mount
+// the same library as the DDTrace init container.
+func (r *ddtraceResource) repairJavaOptions(init *corev1.Container) bool {
+	if !hasDDTraceMount(init) || !manager.NewVolumeManager(r.pod).IsEmptyDirVolume(ddtraceVolumeName) {
+		return false
 	}
-
-	initContainerHasMount := false
-	for idx := range r.pod.Spec.InitContainers {
-		if r.pod.Spec.InitContainers[idx].Name == ddtraceInitContainerName {
-			initContainerHasMount = hasDDTraceLibraryMount(&r.pod.Spec.InitContainers[idx])
-			break
+	matched, rule, version := r.getMatchingRule()
+	if !matched || rule.Language != string(java) || init.Image != replaceImageVersion(rule.Image, version) {
+		return false
+	}
+	// A visible manual tracer anywhere in the Pod rules out repair. Unknown
+	// options (e.g. valueFrom) only disqualify the affected container below.
+	for i := range r.pod.Spec.Containers {
+		c := &r.pod.Spec.Containers[i]
+		if tracingStartupExcept(c, "", ddJavaAgentPath) != "" {
+			return false
 		}
 	}
-	if !initContainerHasMount {
-		log.Warnf("ddtrace java env repair skipped: pod=%s, reason=init_container_mount_missing", r.parent)
-		return
-	}
-
-	mutatedPod := r.pod.DeepCopy()
-	targets := 0
-	for idx := range mutatedPod.Spec.Containers {
-		container := &mutatedPod.Spec.Containers[idx]
-		if !hasDDTraceLibraryMount(container) {
+	changed := false
+	for i := range r.pod.Spec.Containers {
+		c := &r.pod.Spec.Containers[i]
+		if !hasDDTraceMount(c) || tracingStartup(c, java) != "" {
 			continue
 		}
-		targets++
-		if err := injectDDTraceEnvToContainer(container, javaToolOptionsKey, appendJavaAgentIfMissing); err != nil {
-			log.Warnf("ddtrace java env repair skipped for container: pod=%s, container=%s, error=%v", r.parent, container.Name, err)
-			continue
+		if err := injectLibraryEnvToContainer(c, javaToolOptionsKey, appendJavaAgentIfMissing); err == nil {
+			changed = true
 		}
 	}
-
-	if targets == 0 {
-		log.Warnf("ddtrace java env repair skipped: pod=%s, reason=application_mount_missing", r.parent)
-		return
-	}
-	if !podcompare.Changed(r.pod, mutatedPod) {
-		log.Debugf("ddtrace java env already complete: pod=%s, containers=%d", r.parent, targets)
-		return
-	}
-
-	*r.pod = *mutatedPod
-	log.Infof("ddtrace java env repaired: pod=%s, containers=%d", r.parent, targets)
+	return changed
 }
 
-func hasDDTraceLibraryMount(container *corev1.Container) bool {
-	for idx := range container.VolumeMounts {
-		mount := container.VolumeMounts[idx]
-		if mount.Name == ddtraceVolumeName && mount.MountPath == ddtraceMountPath {
+func hasDDTraceMount(c *corev1.Container) bool {
+	for _, mount := range c.VolumeMounts {
+		if mount.Name == ddtraceVolumeName && mount.MountPath == ddtraceMountPath && mount.SubPath == "" && mount.SubPathExpr == "" {
 			return true
 		}
 	}
@@ -355,7 +331,6 @@ type ddtracePHP struct{}
 func (d *ddtracePHP) injectConfig(pod *corev1.Pod) error {
 	// PHP config
 	const (
-		phpIniScanDirKey          = "PHP_INI_SCAN_DIR"
 		phpLoaderPackagePathKey   = "DD_LOADER_PACKAGE_PATH"
 		phpLoaderPackagePathValue = ddtraceMountPath
 	)
@@ -398,7 +373,7 @@ func (d *ddtraceNodejs) injectConfig(pod *corev1.Pod) error {
 
 func injectDDTraceConfig(pod *corev1.Pod, envKey string, envVal func(string) string) error {
 	for idx := range pod.Spec.Containers {
-		if err := injectDDTraceEnvToContainer(&pod.Spec.Containers[idx], envKey, envVal); err != nil {
+		if err := injectLibraryEnvToContainer(&pod.Spec.Containers[idx], envKey, envVal); err != nil {
 			return err
 		}
 	}
@@ -409,27 +384,6 @@ func injectDDTraceConfig(pod *corev1.Pod, envKey string, envVal func(string) str
 	}
 	// This is a special volumeMount, do not need to check for duplicates.
 	manager.NewVolumeMountManager(pod).AddVolumeMount(&volumeMount)
-	return nil
-}
-
-func injectDDTraceEnvToContainer(container *corev1.Container, envKey string, envVal func(string) string) error {
-	for idx := range container.Env {
-		if container.Env[idx].Name != envKey {
-			continue
-		}
-		if container.Env[idx].ValueFrom != nil {
-			return fmt.Errorf("%q is defined via ValueFrom", envKey)
-		}
-		break
-	}
-
-	incoming := corev1.EnvVar{Name: envKey, Value: envVal("")}
-	resolve := func(existing, _ corev1.EnvVar) corev1.EnvVar {
-		existing.Value = envVal(existing.Value)
-		return existing
-	}
-
-	container.Env = manager.AddOrUpdateEnvVar(container.Env, incoming, resolve)
 	return nil
 }
 

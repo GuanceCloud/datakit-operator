@@ -58,7 +58,7 @@ Common fields:
 | `label_selectors` | Array of Pod Label Selectors |
 | `image` | Flameshot Sidecar image |
 | `envs` | Sidecar environment variables |
-| `processes` | Required and cannot be empty; JSON array string containing process matching and collection policies |
+| `processes` | **Required** and cannot be empty; JSON array string containing process matching and collection policies |
 | `enable_prometheus_annotations` | Whether to add Flameshot metric collection Annotations automatically; defaults to `false` |
 | `resources` | Sidecar resource configuration; defaults are used when missing or invalid |
 

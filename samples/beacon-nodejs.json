@@ -1,0 +1,23 @@
+{
+  "admission_inject_v2": {
+    "beacons": [
+      {
+        "name": "beacon-nodejs",
+        "language": "nodejs",
+        "namespace_selectors": [
+          "*"
+        ],
+        "label_selectors": [
+          "admission.datakit/beacon-language=nodejs"
+        ],
+        "image": "ghcr.io/beacon-observability/beacon-nodejs:2.0.2@sha256:f9aeac2c291361db7696f6dd154f26b9dd6c2231bc6bbdc4ed20ef484c241f3e",
+        "image_pull_policy": "IfNotPresent",
+        "envs": {
+          "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+          "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
+          "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
+        }
+      }
+    ]
+  }
+}

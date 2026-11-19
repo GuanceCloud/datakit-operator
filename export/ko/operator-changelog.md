@@ -1,5 +1,19 @@
 # Operator 변경 내역
 
+## 1.10.0(2026-11-19) {#cl-1.10.0}
+
+### 새 기능 {#cl-1.10.0-new}
+
+- Java, Node.js, Python 애플리케이션에 Beacon 에이전트를 자동으로 주입하는 기능을 추가했습니다. DataKit의 `opentelemetry` 수집기를 활성화하면 OTLP를 통해 애플리케이션 트레이스를 수신할 수 있습니다 (#112, #113, #114).
+
+### 버그 수정 {#cl-1.10.0-fix}
+
+- Go 1.26.10으로 빌드하여 `crypto/x509`가 더 이상 신뢰할 수 없는 일부 중간 인증서를 검증할 때 발생하는 문제를 수정했습니다 (#115).
+
+### 호환성 변경 {#cl-1.10.0-brk}
+
+- 새 Pod가 여러 에이전트의 규칙과 일치하면 Beacon → OpenTelemetry → DDTrace 순으로 선택합니다 (#112).
+
 ## 1.9.2(2026-09-10) {#cl-1.9.2}
 
 - `image_pull_policy`로 주입 이미지의 가져오기 정책을 설정하는 기능 지원. 값이 없거나 잘못되면 기본값 `Always` 사용 (#110)
@@ -249,3 +263,5 @@
 
 - Makefile, Dockerfile 및 CI 구성 추가 (#2)
 - Kubernetes Admission 방식의 DDTrace 파일 및 환경 변수 주입 지원 (#1)
+
+:material-bullhorn-outline: DDTrace는 Datadog이 시작하고 오픈 소스로 공개한 트레이싱 프로젝트이며, 관련 저작권은 Datadog 및 기타 기여자에게 있습니다. <<<custom_key.brand_name>>>는 DDTrace 데이터 수신을 지원하며, DDTrace 사용 시 해당 프로젝트의 오픈 소스 라이선스를 따라야 합니다.

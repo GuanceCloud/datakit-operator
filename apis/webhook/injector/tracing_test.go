@@ -22,27 +22,27 @@ func useUnmatchedDDTrace(t *testing.T) {
 	t.Cleanup(func() { ddtraceMatchAllNamespaceOrLabelsForConfig = original })
 }
 
-func TestInjectTracingPrefersDDTrace(t *testing.T) {
+func TestInjectTracingPrefersOTelToDDTrace(t *testing.T) {
 	useDDTraceRule(t, newTestDDTraceRule("java", "example.com/dd-java:1"))
 	useOTelRules(t, newTestOTelRule("example.com/otel-java:1"))
-	pod := createTestPod("ddtrace-wins", nil)
+	pod := createTestPod("otel-wins", nil)
 
 	changed, err := InjectTracingToPod("default", pod.Name, pod)
 	assert.NoError(t, err)
 	assert.True(t, changed)
 	if assert.Len(t, pod.Spec.InitContainers, 1) {
-		assert.Equal(t, ddtraceInitContainerName, pod.Spec.InitContainers[0].Name)
+		assert.Equal(t, otelInitContainerName, pod.Spec.InitContainers[0].Name)
 	}
 	options, ok := findEnv(pod.Spec.Containers[0].Env, javaToolOptionsKey)
 	if assert.True(t, ok) {
-		assert.Contains(t, options.Value, javaAgentOption)
-		assert.NotContains(t, options.Value, otelJavaAgentOption)
+		assert.Contains(t, options.Value, otelJavaAgentOption)
+		assert.NotContains(t, options.Value, javaAgentOption)
 	}
 }
 
-func TestInjectTracingDoesNotFallbackAfterDDTraceSelection(t *testing.T) {
-	useDDTraceRule(t, newTestDDTraceRule("unsupported", "example.com/dd:1"))
-	useOTelRules(t, newTestOTelRule("example.com/otel-java:1"))
+func TestInjectTracingDoesNotFallbackAfterOTelSelection(t *testing.T) {
+	useDDTraceRule(t, newTestDDTraceRule("java", "example.com/dd:1"))
+	useOTelRules(t, newTestOTelRuleForLanguage("unsupported", "example.com/otel-java:1"))
 	pod := createTestPod("no-fallback", nil)
 	before := pod.DeepCopy()
 
@@ -77,6 +77,7 @@ func TestInjectTracingKeepsExistingOTelInjection(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, changed)
 	afterInjection := pod.DeepCopy()
+	useBeaconRules(t, newTestBeaconRule())
 	ddtraceMatchAllNamespaceOrLabelsForConfig = func(string, map[string]string) (bool, []*config.DDTraceRule) {
 		return true, []*config.DDTraceRule{newTestDDTraceRule("java", "example.com/dd-java:1")}
 	}
@@ -101,6 +102,28 @@ func TestInjectTracingSkipsDatadogNodePreload(t *testing.T) {
 			before := pod.DeepCopy()
 
 			changed, err := InjectTracingToPod("default", pod.Name, pod)
+			assert.NoError(t, err)
+			assert.False(t, changed)
+			assert.Equal(t, before, pod)
+		})
+	}
+}
+
+func TestTracingProvidersRespectManualAgentInAnotherContainer(t *testing.T) {
+	useBeaconRules(t, newTestBeaconRule())
+	useOTelRules(t, newTestOTelRule("otel:1"))
+	useDDTraceRule(t, newTestDDTraceRule("java", "dd:1"))
+	for name, inject := range map[string]func(string, string, *corev1.Pod) (bool, error){
+		"beacon": InjectBeaconToPod, "otel": InjectOTelToPod, "ddtrace": InjectDDTraceToPod, "admission": InjectTracingToPod,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pod := createTestPod("manual", nil)
+			pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "worker", Env: []corev1.EnvVar{
+				{Name: "FLAGS", Value: "-javaagent:/customer/agent.jar"},
+				{Name: "JDK_JAVA_OPTIONS", Value: "$(FLAGS)"},
+			}})
+			before := pod.DeepCopy()
+			changed, err := inject("default", pod.Name, pod)
 			assert.NoError(t, err)
 			assert.False(t, changed)
 			assert.Equal(t, before, pod)

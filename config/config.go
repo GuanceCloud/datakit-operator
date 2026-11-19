@@ -81,16 +81,18 @@ func initDefaultConfiguration() *Configuration {
 }
 
 type AdmissionInjectConfig struct {
-	DDTraces   DDTraceRules   `json:"ddtraces"`
+	Beacons    BeaconRules    `json:"beacons"`
 	OTels      OTelRules      `json:"otels"`
+	DDTraces   DDTraceRules   `json:"ddtraces"`
 	Logfwds    LogfwdRules    `json:"logfwds"`
 	Flameshots FlameshotRules `json:"flameshots"`
 	Profilers  ProfilerRules  `json:"profilers"`
 }
 
 func (c *AdmissionInjectConfig) Setup() error {
-	c.DDTraces.Setup()
+	c.Beacons.Setup()
 	c.OTels.Setup()
+	c.DDTraces.Setup()
 	c.Logfwds.Setup()
 	c.Flameshots.Setup()
 	c.Profilers.Setup()

@@ -22,6 +22,10 @@ const (
 )
 
 var (
+	beaconMatchAllNamespaceOrLabelsForConfig = func(ns string, labels map[string]string) (bool, []*config.BeaconRule) {
+		return config.Cfg.AdmissionInject.Beacons.MatchesAll(ns, labels)
+	}
+
 	ddtraceMatchAllNamespaceOrLabelsForConfig = func(ns string, labels map[string]string) (bool, []*config.DDTraceRule) {
 		return config.Cfg.AdmissionInject.DDTraces.MatchesAll(ns, labels)
 	}

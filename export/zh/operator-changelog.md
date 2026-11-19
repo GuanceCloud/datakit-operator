@@ -1,5 +1,19 @@
 # Operator 更新记录
 
+## 1.10.0(2026-11-19) {#cl-1.10.0}
+
+### 新加功能 {#cl-1.10.0-new}
+
+- 支持为 Java、Node.js 和 Python 应用自动注入 Beacon 探针。启用 DataKit 的 `opentelemetry` 采集器后，可通过 OTLP 接收应用链路（#112、#113、#114）。
+
+### 问题修复 {#cl-1.10.0-fix}
+
+- 使用 Go 1.26.10 构建，修复 `crypto/x509` 对部分已不再受信任的中间证书的校验问题（#115）。
+
+### 兼容调整 {#cl-1.10.0-brk}
+
+- 新建 Pod 匹配多种探针时，按 Beacon → OpenTelemetry → DDTrace 的顺序选择（#112）。
+
 ## 1.9.2(2026-09-10) {#cl-1.9.2}
 
 - 支持通过 `image_pull_policy` 配置注入镜像的拉取策略，缺失或错误时默认使用 `Always`（#110）
@@ -249,3 +263,5 @@
 
 - 添加 Makefile、Dockerfile 和 CI 配置 (#2)
 - 支持以 Kubernetes Admission 方式注入 ddtrace 文件和环境变量 (#1)
+
+:material-bullhorn-outline: DDTrace 是由 Datadog 发起并开源的链路追踪项目，相关著作权归 Datadog 及其他贡献者所有。<<<custom_key.brand_name>>>支持 DDTrace 的数据上报，具体使用遵循相应项目的开源许可证。

@@ -6,7 +6,7 @@ DataKit Operator는 Pod 생성 시 DDTrace 자동 계측 에이전트를 주입�
 
 먼저 [DataKit Operator를 설치](datakit-operator.md#install)하고 애플리케이션 컨테이너에서 DataKit Trace 수신 주소에 접근할 수 있는지 확인하십시오.
 
-배포 템플릿은 기본적으로 Java DDTrace 규칙 하나만 유지하며 `default` Namespace의 모든 Pod와 일치시킵니다. 이는 기존 배포와의 호환성을 유지하기 위한 것이며 Java만 지원한다는 의미는 아닙니다. Operator는 애플리케이션 컨테이너의 언어를 자동으로 감지하지 않습니다. Python, PHP 또는 Node.js를 구성할 때는 기본 Java 규칙도 상호 배타적인 언어 Label을 사용하도록 변경해야 합니다. 그렇지 않으면 해당 규칙이 먼저 Pod와 일치하여 뒤에 있는 언어 규칙이 적용되지 않습니다.
+`admission_inject_v2.ddtraces`에 규칙을 추가하세요. 워크로드가 다른 에이전트에도 일치하면 [에이전트 선택](operator-ddtrace.md#check-annotation-config)을 참조하세요.
 
 ### 지원 범위 및 이미지 {#ddtrace-lib-image-selection}
 
@@ -28,7 +28,7 @@ PHP init Container는 해당 libc의 loader 구성을 복사합니다. 애플리
 
 ### 구성 규칙 {#ddtrace-config}
 
-다음 구성에는 Java, Python, PHP 및 Node.js 규칙이 모두 포함되어 있습니다. 기존 `jsonconfig`를 편집할 때는 이 `ddtraces` 배열 전체로 `admission_inject_v2.ddtraces`를 교체하고 `admission_inject_v2` 아래의 다른 구성은 유지하십시오. 배포 템플릿의 기본 Java 규칙 뒤에 이 규칙들을 그대로 추가하지 마십시오. 기본 규칙이 먼저 일치합니다.
+다음 구성에는 Java, Python, PHP 및 Node.js 규칙이 포함되어 있습니다. 기존 `jsonconfig`를 편집할 때는 `admission_inject_v2.ddtraces` 전체를 이 `ddtraces` 배열로 대체하고 다른 설정은 유지하십시오.
 
 모든 규칙은 `"namespace_selectors": ["*"]`를 사용하지만 해당 언어 Label이 있는 Pod만 일치합니다. 따라서 Label이 없는 Pod에 자동으로 주입하지 않으면서 여러 Namespace에서 사용할 수 있습니다. 예시의 Python 이미지는 Python 3.9~3.14, PHP는 `linux-gnu`, Node.js 이미지는 Node.js 18~25용입니다. 다른 런타임에서는 앞의 표에 따라 이미지 또는 `php_loader_flavor`를 변경하십시오.
 
@@ -186,7 +186,9 @@ Selector, Annotation, 기본 리소스 및 환경 변수 참조의 공통 규칙
 | PHP | `/datadog-lib`를 마운트하고 `DD_LOADER_PACKAGE_PATH` 및 `PHP_INI_SCAN_DIR`를 구성하여 `dd_library_loader.ini` 로드 |
 | Node.js | `/datadog-lib`를 마운트하고 `NODE_OPTIONS`에 `--require=/datadog-lib/node_modules/dd-trace/init` 추가 |
 
-Operator는 애플리케이션 컨테이너에 이미 있는 동일한 이름의 시작 인수를 유지합니다. `JAVA_TOOL_OPTIONS`, `PYTHONPATH`, `PHP_INI_SCAN_DIR` 또는 `NODE_OPTIONS`가 Kubernetes `valueFrom`을 사용하면 문자열을 안전하게 병합할 수 없으므로 전체 DDTrace 주입을 건너뛰고 warning을 기록합니다. 따라서 동작하지 않는 init Container만 남는 것을 방지합니다.
+Operator는 기존 문자열 시작 옵션을 유지합니다. `JAVA_TOOL_OPTIONS`, `PYTHONPATH`, `PHP_INI_SCAN_DIR`, `NODE_OPTIONS` 중 하나가 `valueFrom`을 사용하면 DDTrace 주입을 건너뛰고 이유를 기록합니다.
+
+다른 webhook이 DDTrace Java의 `-javaagent` 옵션을 제거하면 Operator가 다시 호출될 때 이 옵션을 복원할 수 있습니다. init Container 이미지가 선택된 Java 규칙과 일치하고 init Container와 애플리케이션 컨테이너가 같은 DDTrace EmptyDir 볼륨을 `/datadog-lib`에 마운트해야 합니다. Operator는 기존 JVM 옵션을 유지합니다. 애플리케이션 컨테이너 중 하나라도 다른 트레이싱 에이전트를 사용하도록 설정되어 있으면 Pod 전체에서 복원을 건너뜁니다. 특정 컨테이너만 `valueFrom`에서 JVM 옵션을 가져오면 해당 컨테이너만 건너뜁니다.
 
 규칙의 일반 환경 변수는 애플리케이션 컨테이너에 있는 동일한 이름의 변수를 덮어쓰지 않습니다. `DD_TAGS`는 예외입니다. 양쪽 값이 모두 일반 문자열이면 Operator가 태그를 병합합니다.
 
@@ -205,7 +207,9 @@ Operator는 애플리케이션 컨테이너에 이미 있는 동일한 이름의
 
 버전 값은 규칙 `image`의 태그만 대체하며 이미지 레지스트리나 이름은 변경하지 않습니다. 따라서 동일한 이미지의 버전을 전환할 때만 사용할 수 있습니다.
 
-여러 DDTrace 규칙이 동시에 일치하면 Operator는 구성 순서에 따라 Annotation 조건을 충족하는 첫 번째 규칙을 사용합니다. DDTrace와 OpenTelemetry가 동시에 일치하면 DDTrace가 우선합니다. DDTrace가 선택된 후 주입에 실패해도 OpenTelemetry로 대체하지 않습니다. 동일한 Pod에 두 자동 계측 에이전트를 동시에 활성화하지 마십시오.
+우선순위, 상호 배타 및 스위치는 [주입 규칙](datakit-operator.md#datakit-operator-inject)을 참조하세요.
+
+DDTrace 워크로드에는 `admission.datakit/beacon.enabled: "false"`와 `admission.datakit/otel.enabled: "false"`를 설정해 우선순위가 더 높은 규칙이 먼저 선택되는 것을 방지하세요.
 
 ## Deployment 예시 {#anno-demo}
 
@@ -227,6 +231,8 @@ spec:
         app: java-demo
         admission.datakit/ddtrace-language: java
       annotations:
+        admission.datakit/beacon.enabled: "false"
+        admission.datakit/otel.enabled: "false"
         admission.datakit/ddtrace.enabled: "true"
     spec:
       containers:
@@ -254,8 +260,9 @@ kubectl logs -n datakit deployment/datakit-operator
 
 일반적인 문제는 다음과 같습니다.
 
-- 실행 중인 Pod가 변경되지 않음: Pod를 다시 생성하십시오. Operator는 `CREATE`만 처리합니다.
-- 주입되지 않음: Namespace, Label 및 `check_annotation` 조건을 모두 충족하는지 확인하십시오.
-- init Container 이미지 가져오기 실패: 규칙의 이미지 주소, 자격 증명 및 클러스터 네트워크를 확인하십시오.
+주입되지 않거나 init 컨테이너에 실패하면 [공통 문제 해결](datakit-operator.md#debug)을 참조하세요.
+
 - init Container는 성공했지만 Trace가 없음: 애플리케이션 프로세스에 주입된 시작 환경이 유지되는지 확인하고 `DD_AGENT_HOST` 및 `DD_TRACE_AGENT_PORT`에 접근할 수 있는지 확인하십시오.
 - PHP 시작 실패: 애플리케이션 이미지가 glibc와 musl 중 무엇을 사용하는지 확인하고 올바른 `php_loader_flavor`를 설정하십시오.
+
+:material-bullhorn-outline: DDTrace는 Datadog이 시작하고 오픈 소스로 공개한 트레이싱 프로젝트이며, 관련 저작권은 Datadog 및 기타 기여자에게 있습니다. <<<custom_key.brand_name>>>는 DDTrace 데이터 수신을 지원하며, DDTrace 사용 시 해당 프로젝트의 오픈 소스 라이선스를 따라야 합니다.

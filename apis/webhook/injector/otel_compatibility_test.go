@@ -126,17 +126,9 @@ func TestInjectOTelRejectsStructuralConflicts(t *testing.T) {
 }
 
 func TestInjectOTelReinvocationHandlesDefaultsAndLateSidecar(t *testing.T) {
-	tests := []struct {
-		language, envName, expected string
-	}{
-		{"java", otelJavaToolOptionsKey, otelJavaAgentOption},
-		{"python", otelPythonPathKey, otelPythonPathPrefix + ":" + otelPythonMountPath},
-		{"nodejs", otelNodeJSOptionsKey, " " + otelNodeJSRequireOption},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.language, func(t *testing.T) {
-			useOTelRules(t, newTestOTelRuleForLanguage(tc.language, "example.com/otel:1"))
+	for _, lang := range []string{"java", "python", "nodejs"} {
+		t.Run(lang, func(t *testing.T) {
+			useOTelRules(t, newTestOTelRuleForLanguage(lang, "example.com/otel:1"))
 			pod := createTestPod("reinvocation", nil)
 			nonRoot, uid := true, int64(1000)
 			pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{RunAsNonRoot: &nonRoot, RunAsUser: &uid}
@@ -156,15 +148,11 @@ func TestInjectOTelReinvocationHandlesDefaultsAndLateSidecar(t *testing.T) {
 			init.VolumeMounts = append(init.VolumeMounts, corev1.VolumeMount{Name: "api-access", MountPath: "/var/run/secrets"})
 			pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "late-sidecar", Image: "sidecar:1"})
 
+			before := pod.DeepCopy()
 			changed, err = InjectOTelToPod("default", pod.Name, pod)
-			if !assert.NoError(t, err) {
-				return
-			}
-			assert.True(t, changed)
-			assert.Len(t, pod.Spec.InitContainers, 1)
-			late := pod.Spec.Containers[len(pod.Spec.Containers)-1]
-			assert.Equal(t, tc.expected, envValues(late.Env)[tc.envName])
-			assert.Len(t, late.VolumeMounts, 1)
+			assert.NoError(t, err)
+			assert.False(t, changed)
+			assert.Equal(t, before, pod)
 		})
 	}
 }

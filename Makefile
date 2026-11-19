@@ -2,7 +2,7 @@ default: local
 
 .PHONY: check_rc_metadata docs_lint pub_rc_image
 
-VERSION=v1.9.2
+VERSION=v1.10.0
 override RC_BASE_VERSION := $(VERSION)
 override RC_DATE := $(shell TZ=Asia/Shanghai date +%Y%m%d)
 override RC_VERSION := $(RC_BASE_VERSION)-rc-$(RC_DATE)
@@ -16,7 +16,7 @@ ARCH_AMD64    = amd64
 ARCH_ARM64    = arm64
 IMAGE_ARCHS   = linux/arm64,linux/amd64
 GOLINT_BINARY ?= golangci-lint
-GO_VERSION_EXPECTED ?= 1.26.2
+GO_VERSION_EXPECTED ?= 1.26.10
 # UNAME_S     = $(shell uname -s)
 # UNAME_M     = $(shell uname -m | sed -e s/x86_64/x86_64/ -e s/aarch64.\*/arm64/)
 

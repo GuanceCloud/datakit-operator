@@ -2,7 +2,7 @@
 
 Starting with [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0), DataKit Operator supports injecting OpenTelemetry automatic instrumentation into Java, Python, and Node.js applications. This feature uses the official OpenTelemetry automatic instrumentation images and follows their approach for copying instrumentation and configuring the startup environment.
 
-The distributed templates set `otels` to an empty list by default, so OpenTelemetry injection is not enabled automatically. To enable it, first add the rules shown on this page. Injection occurs only when a Pod is created. The Operator modifies all regular application containers in the Pod. It does not modify application init Containers or detect language versions or libc inside containers.
+Add rules to `admission_inject_v2.otels`. If the workload also matches Beacon, see [agent selection](operator-otel.md#otel-ddtrace-conflict).
 
 ## Before You Begin {#otel-prerequisites}
 
@@ -39,7 +39,7 @@ The Operator does not detect these conditions automatically. Use mutually exclus
 
 ## Operator Configuration {#otel-config}
 
-`otels` is at the same level as `ddtraces`, and its default value in the distributed templates is `[]`. The following configuration contains Java, Python, and Node.js rules. When editing an existing `jsonconfig`, replace the entire `otels` array at `admission_inject_v2.otels` and retain the other settings under `admission_inject_v2`.
+`otels` is at the same level as `beacons` and `ddtraces`, and its default value in the distributed templates is `[]`. The following configuration contains Java, Python, and Node.js rules. When editing an existing `jsonconfig`, replace the entire `otels` array at `admission_inject_v2.otels` and retain the other settings under `admission_inject_v2`.
 
 Every rule uses `"namespace_selectors": ["*"]`, but only Pods with the corresponding language label match. The rules can therefore be used across Namespaces without injecting unlabelled Pods automatically. All three rules export only Traces by default.
 
@@ -172,7 +172,7 @@ The three rules use the following language labels and images:
 | Python | `admission.datakit/otel-language=python` | `{{.OTelPythonImage}}` |
 | Node.js | `admission.datakit/otel-language=nodejs` | `{{.OTelNodeJSImage}}` |
 
-Set exactly one corresponding language label on each Pod. The distributed template's default Java DDTrace rule matches Pods in the `default` Namespace, so OTel Pods should also set `admission.datakit/ddtrace.enabled: "false"` explicitly; see the complete Deployment later in this document.
+Set the appropriate OTel language label on the Pod. If the Pod also matches a Beacon rule, set `admission.datakit/beacon.enabled: "false"` explicitly. See the complete Deployment example below.
 
 For the general rules governing selectors and Annotations, see [DataKit Operator injection rules](datakit-operator.md#datakit-operator-inject). If a Pod matches multiple OTel rules, the Operator uses only the first rule that satisfies the Annotation conditions. It does not fall back if that rule has an invalid language or image configuration.
 
@@ -192,7 +192,7 @@ The instrumentation loading method differs by language:
 | Python | Copies `/autoinstrumentation/` from the image to the shared volume | Mounts `/otel-auto-instrumentation-python`, adds the automatic initialization and instrumentation directories to the beginning and end of `PYTHONPATH`, and loads through `sitecustomize.py` |
 | Node.js | Copies `/autoinstrumentation/` from the image to the shared volume | Mounts `/otel-auto-instrumentation-nodejs` and appends to `NODE_OPTIONS` the value `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` |
 
-The Operator preserves existing ordinary string values. If the corresponding startup environment uses `valueFrom`, contains duplicates, already loads Datadog instrumentation, or an existing OTel init Container, volume, or mount conflicts with the expected value, the Operator skips the entire OTel injection and logs a warning. Admission remains fail-open and does not block creation of the application Pod.
+The Operator preserves existing literal startup options. It skips OTel injection and logs the reason if startup variables use `valueFrom`, contain duplicate entries, or conflict with an existing agent.
 
 ## Annotations and Versions {#otel-annotations}
 
@@ -208,15 +208,18 @@ When a rule sets `check_annotation: true`, the Pod must also provide the version
 
 The version value replaces only the tag in the rule's `image`; it does not change the image registry or name. When the platform manages versions centrally, keeping `check_annotation: false` is recommended.
 
-## Relationship with DDTrace {#otel-ddtrace-conflict}
+## Relationship with Beacon and DDTrace {#otel-ddtrace-conflict}
 
-The same container should not load DDTrace and OpenTelemetry automatic instrumentation simultaneously. When DDTrace and OTel rules both match, DDTrace takes precedence. If DDTrace is selected but injection fails, the Operator does not fall back to OTel.
+See [Injection rules](datakit-operator.md#datakit-operator-inject) for agent priority, mutual exclusion, and switches.
 
-Explicitly disable DDTrace for OTel workloads:
+Disable Beacon and DDTrace explicitly for OTel workloads.
 
 ```yaml
+admission.datakit/beacon.enabled: "false"
 admission.datakit/ddtrace.enabled: "false"
 ```
+
+To keep existing OpenTelemetry instrumentation, retain its `otels` rules.
 
 ## `runAsNonRoot` Safeguard {#otel-run-as-non-root}
 
@@ -251,8 +254,9 @@ spec:
         app: order-service
         admission.datakit/otel-language: java
       annotations:
-        admission.datakit/ddtrace.enabled: "false"
+        admission.datakit/beacon.enabled: "false"
         admission.datakit/otel.enabled: "true"
+        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app
@@ -282,8 +286,9 @@ source:opentelemetry
 
 Common issues:
 
-- A running Pod did not change: recreate it; the Operator processes only `CREATE`.
-- Nothing was injected: check the Namespace, Label, `check_annotation`, DDTrace precedence, and Operator warnings.
-- The init Container cannot pull its image: check GHCR connectivity, or synchronize the image to a private registry and update the rule. The default pull policy is `Always`; adjust it with `image_pull_policy` in the rule. When using `IfNotPresent` or `Never`, check whether the image is available on the node.
+For missing injection or init container failures, see [General troubleshooting](datakit-operator.md#debug).
+
 - Injection succeeded but no data appears: confirm that the `opentelemetry` input is enabled in DataKit, the OTLP address is reachable, the application framework is supported by automatic instrumentation, and an actual request has been sent.
 - Rollback is required: remove or disable the OTel rule, then recreate Pods that were already injected.
+
+:material-bullhorn-outline: DDTrace is a tracing project initiated and open-sourced by Datadog. Copyright belongs to Datadog and other contributors. <<<custom_key.brand_name>>> supports DDTrace data ingestion. Use of DDTrace is subject to the applicable project's open-source license.

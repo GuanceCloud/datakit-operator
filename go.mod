@@ -1,6 +1,6 @@
 module gitlab.jiagouyun.com/cloudcare-tools/datakit-operator
 
-go 1.26
+go 1.26.10
 
 require (
 	github.com/GuanceCloud/mdcheck v0.0.2-0.20250110081153-61d47275e386

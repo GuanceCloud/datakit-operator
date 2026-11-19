@@ -6,7 +6,7 @@ DataKit Operator injects DDTrace automatic instrumentation when a Pod is created
 
 Before use, [install DataKit Operator](datakit-operator.md#install) and confirm that application containers can access the DataKit Trace receiver address.
 
-The distributed templates retain one Java DDTrace rule by default, matching every Pod in the `default` Namespace. This preserves compatibility with existing deployments and does not mean that only Java is supported. The Operator does not detect the language in application containers automatically. When configuring Python, PHP, or Node.js, also change the default Java rule to use a mutually exclusive language label; otherwise, it matches those Pods first and prevents the later language rules from taking effect.
+Add rules to `admission_inject_v2.ddtraces`. If the workload matches another agent, see [agent selection](operator-ddtrace.md#check-annotation-config).
 
 ### Supported Runtimes and Images {#ddtrace-lib-image-selection}
 
@@ -28,7 +28,7 @@ The PHP init Container copies the loader configuration for the corresponding lib
 
 ### Rule Configuration {#ddtrace-config}
 
-The following configuration contains Java, Python, PHP, and Node.js rules. When editing an existing `jsonconfig`, replace the entire `ddtraces` array at `admission_inject_v2.ddtraces` and retain the other settings under `admission_inject_v2`. Do not append these rules after the distributed template's default Java rule, because the default rule matches first.
+The following configuration includes Java, Python, PHP, and Node.js rules. When editing an existing `jsonconfig`, replace the entire `admission_inject_v2.ddtraces` array with this `ddtraces` array, retaining other settings.
 
 Every rule uses `"namespace_selectors": ["*"]`, but only Pods with the corresponding language label match. The rules can therefore be used across Namespaces without injecting unlabelled Pods automatically. The example Python image supports Python 3.9 to 3.14, PHP uses `linux-gnu`, and the Node.js image supports Node.js 18 to 25. For other runtimes, replace the image or `php_loader_flavor` according to the preceding table.
 
@@ -186,7 +186,9 @@ For the general rules governing selectors, Annotations, default resources, and e
 | PHP | Mounts `/datadog-lib`, configures `DD_LOADER_PACKAGE_PATH` and `PHP_INI_SCAN_DIR`, and loads `dd_library_loader.ini` |
 | Node.js | Mounts `/datadog-lib` and appends to `NODE_OPTIONS` the value `--require=/datadog-lib/node_modules/dd-trace/init` |
 
-The Operator preserves existing startup arguments with the same names in application containers. If `JAVA_TOOL_OPTIONS`, `PYTHONPATH`, `PHP_INI_SCAN_DIR`, or `NODE_OPTIONS` uses Kubernetes `valueFrom`, the Operator cannot merge strings safely. It skips the entire DDTrace injection and logs a warning to avoid leaving behind an unusable init Container.
+The Operator preserves existing literal startup options. If `JAVA_TOOL_OPTIONS`, `PYTHONPATH`, `PHP_INI_SCAN_DIR`, or `NODE_OPTIONS` uses `valueFrom`, it skips DDTrace injection and logs the reason.
+
+If another webhook removes the DDTrace Java `-javaagent` option, the Operator can restore it when the webhook runs again. The init container image must match the selected Java rule, and the init container and application container must mount the same DDTrace EmptyDir volume at `/datadog-lib`. The Operator preserves existing JVM options. If any application container has another tracing agent configured, the Operator skips the repair for the entire Pod. If only one container gets its JVM options from `valueFrom`, the Operator skips just that container.
 
 Ordinary environment variables in a rule do not overwrite variables with the same name in an application container. `DD_TAGS` is an exception: when both values are ordinary strings, the Operator merges the tags.
 
@@ -205,7 +207,9 @@ When a rule sets `check_annotation: true`, the Pod must also provide the version
 
 The version value replaces only the tag in the rule's `image`; it does not change the image registry or name. It can therefore switch only between versions of the same image.
 
-If multiple DDTrace rules match, the Operator uses the first rule in configuration order that satisfies the Annotation conditions. When both DDTrace and OpenTelemetry match, DDTrace takes precedence. If DDTrace is selected but injection fails, the Operator does not fall back to OpenTelemetry. Do not enable both automatic instrumentation libraries for the same Pod.
+See [Injection rules](datakit-operator.md#datakit-operator-inject) for agent priority, mutual exclusion, and switches.
+
+For DDTrace workloads, set `admission.datakit/beacon.enabled: "false"` and `admission.datakit/otel.enabled: "false"` to prevent a higher-priority rule from matching first.
 
 ## Deployment Example {#anno-demo}
 
@@ -227,6 +231,8 @@ spec:
         app: java-demo
         admission.datakit/ddtrace-language: java
       annotations:
+        admission.datakit/beacon.enabled: "false"
+        admission.datakit/otel.enabled: "false"
         admission.datakit/ddtrace.enabled: "true"
     spec:
       containers:
@@ -254,8 +260,9 @@ The Pod should contain `datakit-lib-init`, the `datakit-auto-instrument` volume,
 
 Common issues:
 
-- A running Pod did not change: recreate it; the Operator processes only `CREATE`.
-- Nothing was injected: confirm that the Namespace, Label, and `check_annotation` conditions all match.
-- The init Container cannot pull its image: check the image address and credentials in the rule, and cluster network connectivity.
+For missing injection or init container failures, see [General troubleshooting](datakit-operator.md#debug).
+
 - The init Container succeeds but no Trace appears: confirm that the application process preserves the injected startup environment and can reach `DD_AGENT_HOST` and `DD_TRACE_AGENT_PORT`.
 - PHP fails to start: confirm whether the application image uses glibc or musl and set the correct `php_loader_flavor`.
+
+:material-bullhorn-outline: DDTrace is a tracing project initiated and open-sourced by Datadog. Copyright belongs to Datadog and other contributors. <<<custom_key.brand_name>>> supports DDTrace data ingestion. Use of DDTrace is subject to the applicable project's open-source license.

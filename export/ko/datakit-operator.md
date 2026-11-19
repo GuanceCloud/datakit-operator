@@ -10,22 +10,23 @@ DataKit Operator는 Kubernetes Admission Webhook을 통해 새로 생성되는 P
 
 ## 개요 {#overview}
 
-DataKit Operator는 다음 기능을 제공합니다.
-
-| 기능 | 설명 |
-| --- | --- |
-| DDTrace 자동 주입 | Java, Python, PHP 및 Node.js 지원 |
-| OpenTelemetry 자동 주입 | v1.9.0부터 Java, Python 및 Node.js 지원 |
-| logfwd 주입 | 사이드카를 통해 컨테이너 표준 출력에 기록되지 않는 파일 로그 수집 |
-| Flameshot 주입 | 애플리케이션 Profiling 데이터 동적 수집 |
-| Profiler 주입 | 레거시 async-profiler, py-spy 등의 주입 방식과 호환 |
-| Logging 구성 주입 | `datakit/logs` Annotation과 해당 파일 볼륨 마운트 추가 |
-| Cluster API | 클러스터 내 Pod 데이터 조회를 프록시하여 DataKit의 API Server 직접 접근 부하 감소 |
-| 중앙 선출 조정 | Kubernetes Lease를 사용하여 클러스터의 DataKit 중 Collection Leader 선출 |
-
 주입은 Pod `CREATE` 단계에서만 수행되며 이미 실행 중인 Pod는 변경하지 않습니다. Operator 구성, 주입 이미지 또는 워크로드 Annotation을 변경한 후에는 Pod를 다시 생성해야 적용됩니다.
 
 Admission은 fail-open 방식으로 동작합니다. 주입에 실패하면 Operator가 로그를 기록하지만 애플리케이션 Pod 생성을 차단하지 않습니다. 배포 매니페스트의 webhook도 `failurePolicy: Ignore`를 사용합니다.
+
+### 기능 및 가이드 {#supported-operator}
+
+| 기능 | 설명 |
+| --- | --- |
+| [Beacon 자동 주입](operator-beacon.md) | Java, Node.js, Python 지원 |
+| [OpenTelemetry 자동 주입](operator-otel.md) | Java, Node.js, Python 지원 |
+| [DDTrace 자동 주입](operator-ddtrace.md) | Java, Node.js, Python, PHP 지원 |
+| [logfwd 주입](operator-logfwd.md) | 사이드카를 통해 컨테이너 표준 출력에 기록되지 않는 파일 로그 수집 |
+| [Flameshot 주입](operator-flameshot.md) | 애플리케이션 Profiling 데이터 동적 수집 |
+| [Profiler 주입](operator-asyncprofile.md) | 레거시 async-profiler, [py-spy](operator-pyspy.md) 등의 주입 방식과 호환 |
+| [Logging 구성 주입](operator-logging.md) | `datakit/logs` Annotation과 해당 파일 볼륨 마운트 추가 |
+| [Cluster API](datakit-operator.md#cluster-api) | 클러스터 내 Pod 데이터 조회를 프록시하여 DataKit의 API Server 직접 접근 부하 감소 |
+| [중앙 선출 조정](datakit-operator.md#central-election) | Kubernetes Lease를 사용하여 클러스터의 DataKit 중 Collection Leader 선출 |
 
 ## 사전 요구 사항 {#prerequisites}
 
@@ -76,9 +77,16 @@ Admission은 fail-open 방식으로 동작합니다. 주입에 실패하면 Oper
 
     업그레이드합니다.
 
+    사용자 지정 값을 내보냅니다.
+
     ```shell
-    helm -n datakit get values datakit-operator -a -o yaml > values.yaml
-    helm upgrade datakit-operator datakit-operator \
+    helm -n datakit get values datakit-operator -o yaml > values.yaml
+    ```
+
+    새 차트의 이미지 버전을 사용하려면 이전에 고정한 `image.tag`를 제거하세요. 사용자 지정 `configmap.jsonconfig`는 새 차트의 기본 규칙을 대체합니다. `helm get values`는 기본적으로 사용자가 지정한 값만 내보냅니다. 이전 차트의 기본 DDTrace Java 규칙을 사용한다면 업그레이드 전에 현재 사용 중인 `jsonconfig`를 백업하고 해당 규칙을 새 구성에 포함하세요.
+
+    ```shell
+    helm upgrade datakit-operator datakit-operator --reset-values \
         <<<% if custom_key.brand_key == 'guance' -%>>>
         --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
         <<<% else -%>>>
@@ -111,8 +119,9 @@ v1.8.0부터 `admission_inject_v2`를 사용합니다.
     "server_listen": "0.0.0.0:9543",
     "log_level": "info",
     "admission_inject_v2": {
-        "ddtraces": [],
+        "beacons": [],
         "otels": [],
+        "ddtraces": [],
         "logfwds": [],
         "flameshots": [],
         "profilers": []
@@ -123,9 +132,11 @@ v1.8.0부터 `admission_inject_v2`를 사용합니다.
 }
 ```
 
-위 예시는 구성 구조만 보여 줍니다. 실제 배포 템플릿은 `default` Namespace의 Pod와 일치하는 Java DDTrace 규칙 하나만 유지하며, `otels`가 비어 있으므로 OpenTelemetry 주입은 자동으로 활성화되지 않습니다. 이 기본값은 기존 배포와의 호환성을 유지하기 위한 실행 정책이며 Operator가 Java만 지원한다는 의미는 아닙니다.
+위 예시는 구성 구조를 보여 줍니다. 배포 템플릿의 Java Beacon 규칙은 `default` 네임스페이스에서 `admission.datakit/beacon-language=java` 레이블을 붙인 Pod에만 일치합니다. `otels`와 `ddtraces`는 기본적으로 비어 있습니다.
 
-Operator는 애플리케이션 컨테이너의 언어를 자동으로 감지하지 않습니다. DDTrace는 Python, PHP 및 Node.js도 지원하고 OpenTelemetry는 Java, Python 및 Node.js를 지원합니다. 이러한 기능을 활성화하려면 [DDTrace 자동 주입](operator-ddtrace.md) 및 [OpenTelemetry 자동 주입](operator-otel.md) 문서에 따라 상호 배타적인 언어 Label을 사용하는 규칙을 추가하십시오.
+Operator는 컨테이너 언어를 자동으로 감지하지 않습니다. [기능 및 가이드](datakit-operator.md#supported-operator)에서 에이전트를 선택하세요.
+
+업그레이드 전에 기존 `jsonconfig`를 백업하세요. DDTrace를 유지하려면 기존 `ddtraces` 규칙을 새 구성에 포함하고 해당 워크로드에서 Beacon을 비활성화하세요. OTel을 유지하는 경우에도 기존 규칙을 포함하세요. Beacon으로 전환할 때는 DataKit의 `opentelemetry` 수집기를 활성화하고 확인한 후 언어 레이블을 붙이고 Pod를 다시 생성하세요.
 
 레거시 `admission_inject` 구성도 계속 지원됩니다. 이전 구성에서 유효한 `ddtrace`, `logfwd` 또는 `profiler`는 각각 해당 v2 규칙을 덮어씁니다. 업그레이드할 때 두 구성에 유효한 규칙을 동시에 관리하지 마십시오.
 
@@ -238,18 +249,16 @@ kubectl -n datakit rollout status deployment/datakit-operator
 
 빈 문자열, 공백으로만 된 값, 잘못된 Namespace 정규식, 잘못되었거나 제약 조건이 비어 있는 Label selector는 유효하지 않은 항목입니다. Operator는 시작할 때 warning을 기록하고 각 잘못된 항목을 무시합니다. 구성된 조건에 유효한 항목이 하나도 남지 않으면 현재 규칙을 비활성화하고 이후 규칙 검사를 계속합니다. 모든 Namespace와 명시적으로 일치시키려면 `"*"`를 사용하십시오.
 
-다음 규칙은 `production` Namespace에서 `admission.datakit/ddtrace-language=java` Label이 있는 Pod에만 일치합니다.
+다음 규칙은 `production` Namespace에서 `admission.datakit/beacon-language=java` Label이 있는 Pod에만 일치합니다.
 
 ```json
 {
     "namespace_selectors": ["^production$"],
-    "label_selectors": ["admission.datakit/ddtrace-language=java"]
+    "label_selectors": ["admission.datakit/beacon-language=java"]
 }
 ```
 
-하나의 Pod가 여러 DDTrace 또는 OTel 규칙에 일치할 수 있습니다. Operator는 구성 순서에 따라 Annotation 조건을 충족하는 첫 번째 규칙을 선택합니다. 선택된 규칙의 언어, 이미지 또는 기타 구성이 잘못되어도 이후 규칙으로 대체하지 않습니다. 여러 언어의 규칙에는 상호 배타적인 Label을 사용하십시오.
-
-DDTrace와 OTel이 동시에 일치하면 DDTrace가 우선합니다. DDTrace 주입에 실패해도 OTel로 대체하지 않습니다.
+에이전트는 Beacon → OpenTelemetry → DDTrace 순서로 선택합니다. 각 에이전트에서는 selector와 annotation 조건을 충족하는 첫 번째 규칙을 사용합니다. 선택한 뒤 주입이 실패해도 다른 규칙으로 대체하지 않습니다. Operator는 Pod 설정에서 기존 트레이싱 에이전트를 감지하면 트레이싱 에이전트 주입을 건너뜁니다. 언어마다 다른 레이블을 사용하세요.
 
 ### Annotation 구성 {#annotation-injection}
 
@@ -258,24 +267,19 @@ Annotation은 Pod 또는 Deployment 같은 컨트롤러의 `.spec.template.metad
 | Annotation | 역할 |
 | --- | --- |
 | `admission.datakit/enabled` | Operator의 모든 Pod 변경 제어. 우선순위가 가장 높습니다. |
-| `admission.datakit/ddtrace.enabled` | DDTrace 주입 제어 |
+| `admission.datakit/tracing.enabled` | Beacon, OTel, DDTrace를 함께 제어합니다. `false`로 설정해도 logfwd 등의 기능은 사용할 수 있습니다 |
+| `admission.datakit/beacon.enabled` | Beacon 주입 제어 |
 | `admission.datakit/otel.enabled` | OTel 주입 제어 |
+| `admission.datakit/ddtrace.enabled` | DDTrace 주입 제어 |
 | `admission.datakit/logfwd.enabled` | logfwd 주입 제어 |
 | `admission.datakit/flameshot.enabled` | Flameshot 주입 제어 |
 | `admission.datakit/profiler.enabled` | 레거시 Profiler 주입 제어 |
 
 이 활성화 Annotation은 관대한 방식으로 처리됩니다. `false`로 파싱되는 값만 해당 기능을 비활성화하며, Annotation이 없거나 값을 파싱할 수 없으면 `true`로 처리합니다. 값을 명시적으로 `true`로 설정해도 Pod는 해당 구성 규칙과 일치해야 합니다.
 
-```yaml
-metadata:
-  annotations:
-    admission.datakit/ddtrace.enabled: "false"
-    admission.datakit/otel.enabled: "true"
-```
-
 ### `check_annotation` {#check-annotation-config}
 
-DDTrace, OTel, logfwd 및 레거시 Profiler 규칙은 `check_annotation`을 지원합니다.
+Beacon, OTel, DDTrace, logfwd 및 레거시 Profiler 규칙은 `check_annotation`을 지원합니다.
 
 | 값 | 동작 |
 | --- | --- |
@@ -286,25 +290,27 @@ DDTrace, OTel, logfwd 및 레거시 Profiler 규칙은 `check_annotation`을 지
 
 | 기능 | `check_annotation: true`일 때 필요한 Annotation |
 | --- | --- |
-| DDTrace | `admission.datakit/<language>-lib.version` |
+| Beacon | `admission.datakit/beacon-<language>-lib.version` |
 | OTel | `admission.datakit/otel-<language>-lib.version` |
+| DDTrace | `admission.datakit/<language>-lib.version` |
 | Profiler | `admission.datakit/<language>-profiler.version` |
 | logfwd | `admission.datakit/logfwd.instances` |
 
-`check_annotation: true`이고 Pod가 해당 버전 Annotation을 제공하면 DDTrace, OTel 및 Profiler는 규칙의 `image` 태그를 대체하지만 이미지 레지스트리와 이름은 변경하지 않습니다. 기능 활성화 Annotation은 `check_annotation`과 관계없이 항상 적용됩니다.
+`check_annotation: true`이고 Pod가 해당 버전 Annotation을 제공하면 Beacon, OTel, DDTrace 및 Profiler는 규칙의 `image` 태그를 대체하지만 이미지 레지스트리와 이름은 변경하지 않습니다. 기능 활성화 Annotation은 `check_annotation`과 관계없이 항상 적용됩니다.
 
 ### 이미지 가져오기 정책 {#image-pull-policy}
 
-`admission_inject_v2` 아래의 DDTrace, OTel, logfwd, Flameshot, Profiler 규칙은 `image`와 같은 수준에서 `image_pull_policy`를 지원합니다. 유효한 값은 `Always`, `IfNotPresent`, `Never`이며 대소문자를 구분합니다. 값이 없거나 비어 있거나 잘못된 경우(JSON 값의 타입이 잘못된 경우 포함) `Always`를 사용하며, 잘못된 값은 warning으로 기록합니다.
+`admission_inject_v2` 아래의 Beacon, OTel, DDTrace, logfwd, Flameshot, Profiler 규칙은 `image`와 같은 수준에서 `image_pull_policy`를 지원합니다. 유효한 값은 `Always`, `IfNotPresent`, `Never`이며 대소문자를 구분합니다. 값이 없거나 비어 있거나 잘못된 경우(JSON 값의 타입이 잘못된 경우 포함) `Always`를 사용하며, 잘못된 값은 warning으로 기록합니다.
 
-예를 들어 `admission_inject_v2.ddtraces`의 해당 규칙을 다음과 같이 구성합니다.
+예를 들어 `admission_inject_v2.beacons`의 해당 규칙을 다음과 같이 구성합니다.
 
 ```json
 {
-    "name": "ddtrace-java",
+    "name": "beacon-java",
     "language": "java",
-    "namespace_selectors": ["default"],
-    "image": "{{.DDTraceJavaImage}}",
+    "namespace_selectors": ["^default$"],
+    "label_selectors": ["admission.datakit/beacon-language=java"],
+    "image": "{{.BeaconJavaImage}}",
     "image_pull_policy": "IfNotPresent"
 }
 ```
@@ -312,18 +318,6 @@ DDTrace, OTel, logfwd 및 레거시 Profiler 규칙은 `check_annotation`을 지
 `IfNotPresent`는 노드에 이미지가 이미 있으면 로컬 이미지를 재사용합니다. `Never`는 노드에 이미지가 미리 있어야 합니다. 변경 가능한 동일한 태그로 오래된 캐시 이미지를 계속 사용하지 않도록 고정 버전을 사용하는 것이 좋습니다. 이 설정은 새로 주입되는 컨테이너에만 적용됩니다. Helm의 `image.pullPolicy`는 계속해서 Operator 자체의 이미지만 제어합니다.
 
 구성을 변경한 후 Operator를 재시작하고 애플리케이션 Pod를 다시 생성하십시오. 기존 컨테이너의 정책은 덮어쓰지 않습니다. 더 이상 권장하지 않는 `admission_inject`는 기본값 `Always`를 유지합니다. 새 설정을 사용하려면 해당 v2 규칙을 덮어쓰는 유효한 이전 구성을 제거해야 합니다.
-
-## 지원되는 주입 기능 {#supported-operator}
-
-| 기능 | 문서 |
-| --- | --- |
-| DDTrace | [DDTrace 자동 주입](operator-ddtrace.md) |
-| OpenTelemetry | [OpenTelemetry 자동 주입](operator-otel.md) |
-| logfwd | [logfwd 사이드카 주입](operator-logfwd.md) |
-| Flameshot | [Flameshot 주입](operator-flameshot.md) |
-| async-profiler | [레거시 Java Profiler 주입](operator-asyncprofile.md) |
-| py-spy | [레거시 Python Profiler 주입](operator-pyspy.md) |
-| Logging | [로그 수집 구성 주입](operator-logging.md) |
 
 ## 환경 변수 값 참조 {#downwardapi}
 
@@ -398,10 +392,14 @@ admission.datakit/enabled: "false"
 
 1. 구성 업데이트 후 Pod를 새로 생성했는지 확인합니다.
 1. Namespace와 Label이 같은 규칙에 일치하는지 확인합니다.
-1. `admission.datakit/enabled` 및 기능 활성화 Annotation이 `false`인지 확인합니다.
+1. 전역 스위치 `admission.datakit/enabled`와 해당 기능 스위치가 `false`인지 확인하세요. Beacon, OpenTelemetry 또는 DDTrace 문제를 확인할 때는 `admission.datakit/tracing.enabled`도 확인하세요.
 1. `check_annotation: true`이면 올바른 버전 또는 구성 Annotation이 있는지 확인합니다.
 1. Operator 로그에서 selector, 이미지, 환경 변수 또는 SecurityContext 충돌 warning을 확인합니다.
+
+Pod가 초기화 단계에서 멈추면 init 컨테이너의 이벤트와 로그를 확인하세요. 이미지 가져오기에 실패하면 이미지 주소, 노드 네트워크, 레지스트리 자격 증명을 확인하세요.
 
 ### AWS EKS 환경에서 주의할 점은 무엇인가요? {#aws-eks}
 
 EKS 컨트롤 플레인에서 Operator webhook의 `9543` 포트에 접근할 수 있어야 합니다. 주입이 적용되지 않으면 클러스터 보안 그룹과 네트워크 정책이 해당 방향의 트래픽을 허용하는지 확인하십시오.
+
+:material-bullhorn-outline: DDTrace는 Datadog이 시작하고 오픈 소스로 공개한 트레이싱 프로젝트이며, 관련 저작권은 Datadog 및 기타 기여자에게 있습니다. <<<custom_key.brand_name>>>는 DDTrace 데이터 수신을 지원하며, DDTrace 사용 시 해당 프로젝트의 오픈 소스 라이선스를 따라야 합니다.

@@ -2,7 +2,7 @@
 
 DataKit Operator は [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0) 以降、Java、Python、および Node.js アプリケーションへの OpenTelemetry 自動計装の注入をサポートします。この機能は OpenTelemetry 公式の自動計装イメージを使用し、そのプローブのコピー方法と起動環境の設定方法に従います。
 
-配布テンプレートでは `otels` はデフォルトで空のため、OpenTelemetry の注入は自動的に有効になりません。有効にするには、まずこのページに示すルールを追加してください。注入は Pod の作成時にだけ行われます。Operator は Pod 内のすべての通常のアプリケーションコンテナを変更しますが、アプリケーションの init Container は変更せず、コンテナ内の言語バージョンや libc も検出しません。
+`admission_inject_v2.otels` にルールを追加してください。Beacon にも一致する場合は[エージェントの選択](operator-otel.md#otel-ddtrace-conflict)を参照してください。
 
 ## 使用前の準備 {#otel-prerequisites}
 
@@ -39,7 +39,7 @@ Operator はこれらの条件を自動判定しません。相互排他的な N
 
 ## Operator の設定 {#otel-config}
 
-`otels` は `ddtraces` と同じ階層にあり、配布テンプレートでのデフォルト値は `[]` です。次の設定には Java、Python、および Node.js のルールがすべて含まれています。既存の `jsonconfig` を編集する場合は、この `otels` 配列全体で `admission_inject_v2.otels` を置き換え、`admission_inject_v2` 配下のその他の設定は維持してください。
+`otels` は `beacons`、`ddtraces` と同じ階層にあり、配布テンプレートでのデフォルト値は `[]` です。次の設定には Java、Python、および Node.js のルールがすべて含まれています。既存の `jsonconfig` を編集する場合は、この `otels` 配列全体で `admission_inject_v2.otels` を置き換え、`admission_inject_v2` 配下のその他の設定は維持してください。
 
 すべてのルールで `"namespace_selectors": ["*"]` を使用しますが、対応する言語ラベルを持つ Pod だけが一致します。そのため、ラベルのない Pod に自動注入することなく、Namespace をまたいで利用できます。3 つのルールはデフォルトで Trace だけをエクスポートします。
 
@@ -172,7 +172,7 @@ Operator はこれらの条件を自動判定しません。相互排他的な N
 | Python | `admission.datakit/otel-language=python` | `{{.OTelPythonImage}}` |
 | Node.js | `admission.datakit/otel-language=nodejs` | `{{.OTelNodeJSImage}}` |
 
-Pod には対応する言語ラベルを 1 つだけ設定します。配布テンプレートのデフォルト Java DDTrace ルールは `default` Namespace の Pod に一致するため、OTel Pod では `admission.datakit/ddtrace.enabled: "false"` も明示的に設定してください。完全な Deployment は後述の例を参照してください。
+Pod に対応する OTel の言語ラベルを設定してください。同じ Pod が Beacon ルールにも一致する場合は `admission.datakit/beacon.enabled: "false"` を明示してください。完全な Deployment は後述の例を参照してください。
 
 Selector と Annotation の共通ルールについては、[DataKit Operator の注入ルール](datakit-operator.md#datakit-operator-inject)を参照してください。同じ Pod が複数の OTel ルールに一致する場合、Operator は annotation 条件を満たす最初のルールだけを使用します。最初のルールの言語またはイメージ設定が正しくない場合も、後続ルールへはフォールバックしません。
 
@@ -192,7 +192,7 @@ Selector と Annotation の共通ルールについては、[DataKit Operator �
 | Python | イメージ内の `/autoinstrumentation/` を共有ボリュームへコピー | `/otel-auto-instrumentation-python` をマウントし、`PYTHONPATH` の先頭と末尾に自動初期化ディレクトリとプローブディレクトリを追加して、`sitecustomize.py` から読み込み |
 | Node.js | イメージ内の `/autoinstrumentation/` を共有ボリュームへコピー | `/otel-auto-instrumentation-nodejs` をマウントし、`NODE_OPTIONS` に `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` を追加 |
 
-Operator は、既存の通常の文字列値を維持します。対応する起動環境が `valueFrom` を使用している場合、重複項目がある場合、Datadog プローブがすでに読み込まれている場合、または既存の OTel init Container、ボリューム、マウントが想定と競合する場合、Operator は OTel の注入全体をスキップして warning を記録します。Admission は引き続き fail-open で動作し、アプリケーション Pod の作成を妨げません。
+Operator は既存の文字列の起動オプションを維持します。起動変数の値が `valueFrom` から取得される場合、項目が重複する場合、既存のエージェントと競合する場合は、OTel 注入をスキップして理由を記録します。
 
 ## Annotation とバージョン {#otel-annotations}
 
@@ -208,15 +208,18 @@ Operator は、既存の通常の文字列値を維持します。対応する�
 
 バージョン値で置き換わるのは、ルール内の `image` の tag だけです。イメージのレジストリや名前は変更されません。プラットフォーム側でバージョンを一元管理する場合は、`check_annotation: false` のままにすることを推奨します。
 
-## DDTrace との関係 {#otel-ddtrace-conflict}
+## Beacon、DDTrace との関係 {#otel-ddtrace-conflict}
 
-同じコンテナで DDTrace と OpenTelemetry の自動計装を同時に読み込まないでください。DDTrace と OTel の両方のルールに一致する場合は DDTrace が優先され、DDTrace の選択後に注入が失敗しても OTel へはフォールバックしません。
+優先順位、相互排他、スイッチは[注入ルール](datakit-operator.md#datakit-operator-inject)を参照してください。
 
-OTel ワークロードでは、DDTrace を明示的に無効にすることを推奨します。
+OTel のワークロードでは Beacon と DDTrace を明示的に無効にしてください。
 
 ```yaml
+admission.datakit/beacon.enabled: "false"
 admission.datakit/ddtrace.enabled: "false"
 ```
+
+既存の OpenTelemetry を維持する場合は、対応する `otels` ルールを保持してください。
 
 ## `runAsNonRoot` の保護 {#otel-run-as-non-root}
 
@@ -251,8 +254,9 @@ spec:
         app: order-service
         admission.datakit/otel-language: java
       annotations:
-        admission.datakit/ddtrace.enabled: "false"
+        admission.datakit/beacon.enabled: "false"
         admission.datakit/otel.enabled: "true"
+        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app
@@ -282,8 +286,9 @@ source:opentelemetry
 
 主な問題：
 
-- 実行中の Pod が変わらない：Pod を再作成してください。Operator が処理するのは `CREATE` だけです。
-- 注入されない：Namespace、Label、`check_annotation`、DDTrace の優先順位、および Operator の warning を確認してください。
-- init Container の pull に失敗する：GHCR へのネットワーク接続を確認するか、イメージをプライベートレジストリへ同期してルールを変更してください。デフォルトの pull ポリシーは `Always` で、ルールの `image_pull_policy` で変更できます。`IfNotPresent` または `Never` を使う場合は、ノード上のイメージの有無を確認してください。
+注入されない場合や init コンテナが失敗する場合は[共通のトラブルシューティング](datakit-operator.md#debug)を参照してください。
+
 - 注入されているがデータがない：DataKit で `opentelemetry` input が有効であること、OTLP アドレスへ接続できること、アプリケーションフレームワークが自動計装に対応していることを確認し、実際のリクエストを送信してください。
 - ロールバックする：OTel ルールを削除または無効にしてから、注入済みの Pod を再作成してください。
+
+:material-bullhorn-outline: DDTrace は Datadog が開始し、オープンソースとして公開したトレーシングプロジェクトです。著作権は Datadog およびその他の貢献者に帰属します。<<<custom_key.brand_name>>> は DDTrace のデータ受信をサポートしています。DDTrace の使用には、該当プロジェクトのオープンソースライセンスが適用されます。

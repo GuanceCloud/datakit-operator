@@ -2,7 +2,7 @@
 
 DataKit Operator 从 [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0) 开始支持为 Java、Python 和 Node.js 应用注入 OpenTelemetry 自动探针。本功能使用 OpenTelemetry 官方自动注入镜像，并遵循其复制探针和设置启动环境的方式。
 
-发布模板中的 `otels` 默认为空，OpenTelemetry 注入不会自动开启。启用时需要先添加本页所示规则。注入只发生在 Pod 创建时；Operator 会修改 Pod 中的所有普通业务容器，不修改业务 init Container，也不检测容器内的语言版本或 libc。
+在 `admission_inject_v2.otels` 中添加规则。若同一工作负载也匹配 Beacon，参见[探针选择](operator-otel.md#otel-ddtrace-conflict)。
 
 ## 使用前准备 {#otel-prerequisites}
 
@@ -39,7 +39,7 @@ Operator 不会自动判断这些条件。请使用互斥的 Namespace 或 Label
 
 ## Operator 配置 {#otel-config}
 
-`otels` 与 `ddtraces` 平级，发布模板中的默认值为 `[]`。下面的配置同时包含 Java、Python 和 Node.js 规则。编辑现有 `jsonconfig` 时，将其中的 `otels` 数组整体替换到 `admission_inject_v2.otels`，保留 `admission_inject_v2` 下的其他配置。
+`otels` 与 `beacons`、`ddtraces` 平级，发布模板中的默认值为 `[]`。下面的配置同时包含 Java、Python 和 Node.js 规则。编辑现有 `jsonconfig` 时，将其中的 `otels` 数组整体替换到 `admission_inject_v2.otels`，保留 `admission_inject_v2` 下的其他配置。
 
 所有规则使用 `"namespace_selectors": ["*"]`，但只有带对应语言标签的 Pod 才会匹配，因此可以跨 Namespace 使用而不会自动注入未标记的 Pod。三个规则默认只导出 Trace。
 
@@ -172,7 +172,7 @@ Operator 不会自动判断这些条件。请使用互斥的 Namespace 或 Label
 | Python | `admission.datakit/otel-language=python` | `{{.OTelPythonImage}}` |
 | Node.js | `admission.datakit/otel-language=nodejs` | `{{.OTelNodeJSImage}}` |
 
-为 Pod 设置且只设置一个对应语言标签。发布模板的默认 Java DDTrace 规则会匹配 `default` Namespace 中的 Pod，因此 OTel Pod 还应显式设置 `admission.datakit/ddtrace.enabled: "false"`；完整 Deployment 参见后文。
+为 Pod 设置对应的 OTel 语言标签。若该 Pod 同时匹配 Beacon 规则，显式设置 `admission.datakit/beacon.enabled: "false"`。完整 Deployment 参见后文。
 
 Selector 和 Annotation 的通用规则参见 [DataKit Operator 注入规则](datakit-operator.md#datakit-operator-inject)。同一个 Pod 匹配多条 OTel 规则时，Operator 只使用第一条符合 annotation 条件的规则；第一条规则的语言或镜像配置错误时也不会回退。
 
@@ -192,7 +192,7 @@ Selector 和 Annotation 的通用规则参见 [DataKit Operator 注入规则](da
 | Python | 将镜像中的 `/autoinstrumentation/` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-python`，在 `PYTHONPATH` 首尾加入自动初始化目录和探针目录，通过 `sitecustomize.py` 加载 |
 | Node.js | 将镜像中的 `/autoinstrumentation/` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-nodejs`，向 `NODE_OPTIONS` 追加 `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` |
 
-Operator 会保留已有的普通字符串值。如果对应启动环境使用 `valueFrom`、存在重复项、已经加载 Datadog 探针，或已有 OTel init Container、卷、挂载与预期冲突，Operator 会跳过整个 OTel 注入并记录 warning。Admission 仍保持 fail-open，不会阻止业务 Pod 创建。
+Operator 会保留已有的普通字符串启动参数。启动变量使用 `valueFrom`、出现重复项或存在探针冲突时，会跳过 OTel 注入并记录原因。
 
 ## Annotation 与版本 {#otel-annotations}
 
@@ -208,15 +208,18 @@ Operator 会保留已有的普通字符串值。如果对应启动环境使用 `
 
 版本值只替换规则 `image` 的 tag，不会改变镜像仓库或名称。平台统一管理版本时建议保持 `check_annotation: false`。
 
-## 与 DDTrace 的关系 {#otel-ddtrace-conflict}
+## 与 Beacon、DDTrace 的关系 {#otel-ddtrace-conflict}
 
-同一个容器不应同时加载 DDTrace 和 OpenTelemetry 自动探针。DDTrace 与 OTel 规则同时匹配时，DDTrace 优先；DDTrace 已选中但注入失败时不会回退到 OTel。
+优先级、互斥和开关见[注入规则](datakit-operator.md#datakit-operator-inject)。
 
-建议为 OTel 工作负载显式关闭 DDTrace：
+为 OTel 工作负载显式关闭 Beacon 和 DDTrace。
 
 ```yaml
+admission.datakit/beacon.enabled: "false"
 admission.datakit/ddtrace.enabled: "false"
 ```
+
+保留已有 OpenTelemetry 时，保留对应的 `otels` 规则。
 
 ## `runAsNonRoot` 保护 {#otel-run-as-non-root}
 
@@ -251,8 +254,9 @@ spec:
         app: order-service
         admission.datakit/otel-language: java
       annotations:
-        admission.datakit/ddtrace.enabled: "false"
+        admission.datakit/beacon.enabled: "false"
         admission.datakit/otel.enabled: "true"
+        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app
@@ -282,8 +286,9 @@ source:opentelemetry
 
 常见问题：
 
-- 已运行的 Pod 没有变化：重新创建 Pod；Operator 只处理 `CREATE`。
-- 没有注入：检查 Namespace、Label、`check_annotation`、DDTrace 优先级和 Operator warning。
-- init Container 拉取失败：检查 GHCR 网络，或将镜像同步到私有仓库后修改规则。默认拉取策略为 `Always`，可通过规则中的 `image_pull_policy` 调整；使用 `IfNotPresent` 或 `Never` 时需确认节点上的镜像是否可用。
+未注入或 init 容器失败时，见[通用排查](datakit-operator.md#debug)。
+
 - 有注入但没有数据：确认 DataKit 已开启 `opentelemetry` input、OTLP 地址可达、业务框架受自动探针支持，并产生一次真实请求。
 - 需要回滚：删除或禁用 OTel 规则，然后重新创建已经注入的 Pod。
+
+:material-bullhorn-outline: DDTrace 是由 Datadog 发起并开源的链路追踪项目，相关著作权归 Datadog 及其他贡献者所有。<<<custom_key.brand_name>>>支持 DDTrace 的数据上报，具体使用遵循相应项目的开源许可证。

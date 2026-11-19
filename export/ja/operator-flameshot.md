@@ -58,7 +58,7 @@ DataKit Operator は [:octicons-tag-24: v1.8.0](operator-changelog.md#cl-1.8.0) 
 | `label_selectors` | Pod Label Selector の配列 |
 | `image` | Flameshot Sidecar のイメージ |
 | `envs` | Sidecar の環境変数 |
-| `processes` | 必須かつ空にできません。プロセスのマッチングと収集ポリシーを指定する JSON 配列文字列 |
+| `processes` | **必須**かつ空にできません。プロセスのマッチングと収集ポリシーを指定する JSON 配列文字列 |
 | `enable_prometheus_annotations` | Flameshot のメトリクス収集用 Annotation を自動追加するかどうか。デフォルトは `false` |
 | `resources` | Sidecar のリソース設定。未指定または無効な場合はデフォルト値を使用します |
 

@@ -46,7 +46,7 @@ before_script:
 
 variables:
   PROJECT: "datakit-operator"
-  DK_GO_VERSION: "1.26.2"
+  DK_GO_VERSION: "1.26.10"
   GOLANGCI_LINT_VERSION: "v2.11.4"
   GOLANGCI_LINT_BIN: "./bin/golangci-lint"
 

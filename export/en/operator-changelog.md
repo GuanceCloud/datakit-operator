@@ -1,5 +1,19 @@
 # Operator Changelog
 
+## 1.10.0(2026-11-19) {#cl-1.10.0}
+
+### New Features {#cl-1.10.0-new}
+
+- Added automatic Beacon agent injection for Java, Node.js, and Python applications. Enable the DataKit `opentelemetry` input to receive application traces over OTLP (#112, #113, #114).
+
+### Bug Fixes {#cl-1.10.0-fix}
+
+- Built with Go 1.26.10 to fix `crypto/x509` verification of certain intermediate certificates that are no longer trusted (#115).
+
+### Compatibility Adjustments {#cl-1.10.0-brk}
+
+- When a new Pod matches multiple agents, the Operator selects the first match in this order: Beacon → OpenTelemetry → DDTrace (#112).
+
 ## 1.9.2(2026-09-10) {#cl-1.9.2}
 
 - Added `image_pull_policy` to configure the pull policy of injected images, defaulting to `Always` when missing or invalid (#110)
@@ -249,3 +263,5 @@
 
 - Added Makefile, Dockerfile, and CI configuration (#2)
 - Added ddtrace file and environment variable injection through Kubernetes Admission (#1)
+
+:material-bullhorn-outline: DDTrace is a tracing project initiated and open-sourced by Datadog. Copyright belongs to Datadog and other contributors. <<<custom_key.brand_name>>> supports DDTrace data ingestion. Use of DDTrace is subject to the applicable project's open-source license.

@@ -58,7 +58,7 @@ DataKit Operator는 [:octicons-tag-24: v1.8.0](operator-changelog.md#cl-1.8.0)�
 | `label_selectors` | Pod Label Selector 배열 |
 | `image` | Flameshot 사이드카 이미지 |
 | `envs` | 사이드카 환경 변수 |
-| `processes` | 필수이며 비워 둘 수 없습니다. 프로세스 일치 및 수집 정책을 정의하는 JSON 배열 문자열입니다. |
+| `processes` | **필수**이며 비워 둘 수 없습니다. 프로세스 일치 및 수집 정책을 정의하는 JSON 배열 문자열입니다. |
 | `enable_prometheus_annotations` | Flameshot 메트릭 수집 Annotation을 자동으로 추가할지 여부. 기본값은 `false`입니다. |
 | `resources` | 사이드카 리소스 구성. 없거나 잘못된 경우 기본값을 사용합니다. |
 

@@ -1,5 +1,19 @@
 # Operator 更新履歴
 
+## 1.10.0(2026-11-19) {#cl-1.10.0}
+
+### 新機能 {#cl-1.10.0-new}
+
+- Java、Node.js、Python アプリケーションへの Beacon エージェントの自動注入に対応しました。DataKit の `opentelemetry` コレクターを有効にすると、OTLP 経由でアプリケーションのトレースを受信できます（#112、#113、#114）。
+
+### 不具合修正 {#cl-1.10.0-fix}
+
+- Go 1.26.10 でビルドし、信頼されなくなった一部の中間証明書を `crypto/x509` が検証する際の問題を修正しました（#115）。
+
+### 互換性に関する変更 {#cl-1.10.0-brk}
+
+- 新しい Pod が複数のエージェントのルールに一致した場合、Beacon → OpenTelemetry → DDTrace の順で選択します（#112）。
+
 ## 1.9.2(2026-09-10) {#cl-1.9.2}
 
 - `image_pull_policy` による注入イメージの pull ポリシー設定をサポート。未指定または不正な値はデフォルトの `Always` を使用（#110）
@@ -249,3 +263,5 @@
 
 - Makefile、Dockerfile、および CI 設定を追加 (#2)
 - Kubernetes Admission による ddtrace ファイルと環境変数の注入をサポート (#1)
+
+:material-bullhorn-outline: DDTrace は Datadog が開始し、オープンソースとして公開したトレーシングプロジェクトです。著作権は Datadog およびその他の貢献者に帰属します。<<<custom_key.brand_name>>> は DDTrace のデータ受信をサポートしています。DDTrace の使用には、該当プロジェクトのオープンソースライセンスが適用されます。

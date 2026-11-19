@@ -38,6 +38,13 @@ type (
 		Language        string `json:"language"`
 	}
 
+	BeaconRules []*BeaconRule
+	BeaconRule  struct {
+		InjectRule
+		CheckAnnotation bool   `json:"check_annotation"`
+		Language        string `json:"language"`
+	}
+
 	LogfwdRules []*LogfwdRule
 	LogfwdRule  struct {
 		InjectRule
@@ -84,6 +91,14 @@ func (rs OTelRules) Setup() {
 }
 
 func (rs OTelRules) MatchesAll(ns string, labels map[string]string) (bool, []*OTelRule) {
+	return matchAllInjectRules(rs, ns, labels)
+}
+
+func (rs BeaconRules) Setup() {
+	setupInjectRules("beacons", rs)
+}
+
+func (rs BeaconRules) MatchesAll(ns string, labels map[string]string) (bool, []*BeaconRule) {
 	return matchAllInjectRules(rs, ns, labels)
 }
 
