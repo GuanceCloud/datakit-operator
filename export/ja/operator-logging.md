@@ -1,12 +1,12 @@
 # DataKit Operator によるログ収集設定の注入
 
-DataKit Operator は、新規 Pod に `datakit/logs` Annotation を追加し、ファイルログのパスに基づいて EmptyDir ボリュームを作成または再利用できます。これにより、各 Deployment でログ Annotation とディレクトリのマウントを重複して管理する必要がなくなります。
+ノード上の DataKit でログを直接収集する場合は、Operator で新しい Pod に `datakit/logs` アノテーションを設定できます。ファイルログにはルールに応じたディレクトリをマウントし、標準出力にはアノテーションだけを設定します。
 
-この機能は、DataKit が Kubernetes Pod のファイルログを直接収集する場合に使用します。Sidecar から DataKit へログを転送する場合は、[logfwd の注入](operator-logfwd.md)を使用してください。
+[Operator をインストール](datakit-operator.md#install)し、DataKit の[コンテナログ収集](../integrations/container-log.md)を有効にします。サイドカー経由でファイルログを転送する場合は [logfwd](operator-logfwd.md) を使います。
 
 ## Operator の設定 {#logging-config}
 
-`admission_mutate.loggings` にルールを追加します。
+Operator の `admission_mutate.loggings` にルールを設定します。名前空間とラベルの両方の一致が必要です。以下の例は `middleware` 名前空間と Pod の既存ラベル `app=direct-logs` を使います。ワークロードの YAML にラベルやアノテーションを追加する必要はありません。
 
 ```json
 {
@@ -14,7 +14,7 @@ DataKit Operator は、新規 Pod に `datakit/logs` Annotation を追加し、�
         "loggings": [
             {
                 "namespace_selectors": ["^middleware$"],
-                "label_selectors": ["app=logging"],
+                "label_selectors": ["app=direct-logs"],
                 "config": "[{\"disable\":false,\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"logging-demo\"}]"
             }
         ]
@@ -28,9 +28,9 @@ DataKit Operator は、新規 Pod に `datakit/logs` Annotation を追加し、�
 | `label_selectors` | Pod Label Selector の配列。マッチ可能な項目を1つ以上指定する必要があります |
 | `config` | `datakit/logs` に書き込む JSON 配列文字列 |
 
-Namespace と Label の両方が一致する必要があります。同じ次元内の複数の selector は OR 条件で評価され、複数のルールでは設定順に最初に一致したものが使用されます。
+各リストでは 1 件一致すれば対象になります。複数のルールに一致する場合は設定順で最初のものを使います。
 
-`config` は有効な JSON である必要があります。Operator は、無効化されていない `type: "file"` 設定を解析し、`path` からディレクトリを抽出してマウントします。`stdout` 設定は Annotation に書き込まれるだけで、新しいボリュームは追加されません。
+`config` には JSON 配列を文字列として指定します。例では `/var/log/app/*.log` をソース `logging-demo` として収集します。
 
 ## 注入結果 {#logging-injection-result}
 
@@ -51,41 +51,41 @@ spec:
       emptyDir: {}
 ```
 
-Operator は、すべての通常のアプリケーションコンテナにディレクトリをマウントします。
-
-- 対象パスに EmptyDir がすでにマウントされている場合は、既存のボリュームを再利用します。
-- 対応するマウントがない場合は、新しい EmptyDir を作成します。
-- 対象パスで別の種類のボリュームが使用されている場合は、warning を記録してそのパスをスキップします。
-- Pod に `datakit/logs` Annotation がすでにある場合は、ユーザー設定を維持し、Annotation もボリュームも変更しません。
+Operator は通常のアプリコンテナで `emptyDir` マウントを再利用または作成します。Pod にすでに `datakit/logs` があれば、既存の設定とマウントを維持します。
 
 ## Deployment の例 {#logging-example}
+
+`middleware` 名前空間で次の Deployment を実行します。コンテナは 5 秒ごとに `/var/log/app/app.log` に書き込み、上のルールに従って収集設定とマウントが追加されます。
 
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: logging-demo
+  name: direct-logs
   namespace: middleware
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: logging
+      app: direct-logs
   template:
     metadata:
       labels:
-        app: logging
+        app: direct-logs
     spec:
       containers:
         - name: app
-          image: nginx:1.25
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-Pod の作成後、次のコマンドで確認します。
+Operator の ConfigMap を直接変更した後は Operator を再起動し、対象の Pod を作成または再作成します。新しい Pod のアノテーションとアプリが書き込むファイルを確認します。
 
 ```shell
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pod -l app=direct-logs -o yaml
+kubectl -n middleware exec deployment/direct-logs -c app -- tail -n 1 /var/log/app/app.log
 ```
 
-最終的な Pod には、`datakit/logs` Annotation と、`/var/log/app` に対応する EmptyDir およびマウントが含まれます。ルールの変更を反映するには、Pod を再作成する必要があります。
+新しい Pod に `datakit/logs` と `/var/log/app` マウントがあることを確認します。ログ画面で `source=logging-demo` に絞り込むと、ファイルの `sample log` が表示されます。

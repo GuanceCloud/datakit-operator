@@ -1,39 +1,30 @@
-# Datakit-Operator
+# DataKit Operator
 
-## Overview and Installation
+English | [中文](README.md)
 
-Datakit Operator is a collaborative project between Datakit and Kubernetes orchestration. Its purpose is to assist in deploying Datakit more conveniently, as well as other functions such as verification and injection.
+DataKit Operator injects tracing agents, logging configuration, and profiling sidecars when Kubernetes creates a Pod. It also provides Pod queries and coordinates leader election for DataKit.
 
-The details refer to [document](https://docs.guance.com/en/datakit/datakit-operator/).
+## Installation
 
-Currently, Datakit-Operator provides the following functions:
+The cluster must support `admissionregistration.k8s.io/v1` and enable `MutatingAdmissionWebhook`. Ensure the `datakit` namespace exists and nodes can pull the required images, then apply the release manifest.
 
-- [x] Inject Beacon Java, Node.js, and Python agents and their environment variables.
-- [x] Inject OpenTelemetry Java/Python/Node.js agents and their environment variables.
-- [x] Inject DDTrace Java/Python/PHP/Node.js agents and their environment variables.
-- [x] Injection Sidecar logfwd to collect Pod logging.
-- [x] Injection Flameshot and related environments.
-- [x] Coordinate in-cluster DataKit central election with Kubernetes Leases.
-   
-The recommendation and initial selection order is **Beacon → OpenTelemetry → DDTrace**. The shipped Java Beacon rule applies only to Pods labeled `admission.datakit/beacon-language=java` in the `default` namespace. Enable the DataKit `opentelemetry` input first.
-
-See the [Beacon](export/en/operator-beacon.md), [OpenTelemetry](export/en/operator-otel.md), and [DDTrace](export/en/operator-ddtrace.md) guides, followed by the [sample configuration and Deployment](samples/README.md). Recreate existing Pods to switch agents; repeated admission calls preserve an already injected agent.
-
-Prerequisites:
-
-- Recommended Kubernetes version 1.24.1 or above and internet access (to download yaml file and pull images).
-- Ensure `MutatingAdmissionWebhook` and `ValidatingAdmissionWebhook` [controllers](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#prerequisites) are enabled.
-- Ensure admissionregistration.k8s.io/v1 API is enabled.
-
-Download [*datakit-operator.yaml*](https://static.guance.com/datakit-operator/datakit-operator.yaml), and follow these steps:
-
+```shell
+kubectl apply -f https://static.guance.com/datakit-operator/datakit-operator.yaml
+kubectl -n datakit rollout status deployment/datakit-operator
 ```
-$ kubectl create namespace datakit
-$ wget https://static.guance.com/datakit-operator/datakit-operator.yaml
-$ kubectl apply -f datakit-operator.yaml
-$ kubectl get pod -n datakit
-NAME                               READY   STATUS    RESTARTS   AGE
-datakit-operator-f948897fb-5w5nm   1/1     Running   0          15s
-```
+
+For Helm installation and upgrades, see the [installation guide](https://docs.guance.com/en/datakit/datakit-operator/#install).
+
+## Guides
+
+| Task | Guide |
+| --- | --- |
+| Inject tracing agents | [Beacon](https://docs.guance.com/en/datakit/operator-beacon/) · [OpenTelemetry](https://docs.guance.com/en/datakit/operator-otel/) · [DDTrace](https://docs.guance.com/en/datakit/operator-ddtrace/) · [Sample Deployments](samples/README.md) |
+| Forward application log files | [Use a logfwd sidecar](https://docs.guance.com/en/datakit/operator-logfwd/) |
+| Collect logs directly with DataKit on the node | [Inject logging configuration and mounts](https://docs.guance.com/en/datakit/operator-logging/) |
+| Profile processes on a schedule or at resource thresholds | [Flameshot](https://docs.guance.com/en/datakit/operator-flameshot/) · [Legacy Profiler](https://docs.guance.com/en/datakit/operator-profiler/) |
+| Query Pods or coordinate DataKit leader election | [Cluster API](https://docs.guance.com/en/datakit/datakit-operator/#cluster-api) · [Central election](https://docs.guance.com/en/datakit/datakit-operator/#central-election) |
+
+The release includes a Java Beacon rule. Enable the DataKit `opentelemetry` input and set `admission.datakit/beacon-java-lib.version: "1.3.4"` on the target Deployment’s Pod template in the `default` namespace. To inject automatically using existing labels, configure [injection rules](https://docs.guance.com/en/datakit/datakit-operator/#datakit-operator-inject) in the Operator. Recreate application Pods to apply the new rules.
 
 DDTrace is an open-source tracing project started by Datadog. Datadog and the other contributors hold the copyright. Guance supports DDTrace data ingestion under the terms of the applicable open-source license.

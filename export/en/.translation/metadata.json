@@ -2,16 +2,17 @@
   "version": 1,
   "target_language": "en",
   "source_hashes": {
-    "datakit-operator.md": "83f012fe09b6b92d51046738ef028eb69af7362bb89009b5dae7cd99e34b892a",
-    "operator-asyncprofile.md": "3bfb35bd4636e69d6f5464a99512f0cb5327f468e9e7f1ed8f4e8817486cbe4d",
-    "operator-beacon.md": "3fee40ea901291b0549577a601e13e8c0aecf7c04e0383869602917d6fe8d69c",
-    "operator-changelog.md": "ca382f8b1e7aaebbfc2d4b68f981f1f43672058ff525496c2100e77705d210e3",
-    "operator-ddtrace.md": "96c4db8c8f3c25a1c927a17a62af57a3826af10783be9644ba93525509077f76",
-    "operator-flameshot.md": "5e7ff8488ec1f2c0ffb19e0510789a4a507724d283c402f032392b872dc23501",
-    "operator-logfwd.md": "da4605d1ef1d43468f8aa7fb59b119bb6ed2c52ee794b24d78cb7d1ef5dcc2aa",
-    "operator-logging.md": "8292b36a7ec4b2d154915c9f8ea4c3917f79184900f31b1168e8ede1f3201935",
-    "operator-otel.md": "c1761adf10e35bb1d4f60bde59981556f317dcdc6bffeb20712d61a7253b2465",
-    "operator-pyspy.md": "ce6b89628e259d2b912f01ab46494738c0c36708871d9730327bd6fa2e48c8dc",
-    "operator-v1.6.0-logfwd.md": "0a704627dcc7f4a3f86c7160ee39851486892fa56549ba0ce6283e17dcda9975"
+    "datakit-operator.md": "5559482159e71ca615e2c2b1e2ade1f316a0172a386e85fa0e3582b7622a99aa",
+    "operator-asyncprofile.md": "5144c29ce0a718700dbe54dac11474634444262d86449566e98750598940ff25",
+    "operator-beacon.md": "4bdc1ced633c0c021664b806e8e2b0fa49df9a69920c14fc6b05a0e49b02c39f",
+    "operator-changelog.md": "46cafa81c7a151b64b955c19459b28cfdaa04b7cc059c42ea8cefc68cdbff6cd",
+    "operator-ddtrace.md": "0a5cb9a05260580b1070a654a769b88d250671034b0eb59f6e70f352c96dc9a8",
+    "operator-flameshot.md": "e15e0438b008fd6197d3ca96c6a7f3c9a5c90b851b79405839666d7fecdfa3cb",
+    "operator-logfwd.md": "e424b13d1e8761f73ade53889131b40e660764d5b116916eb0348f9a4915948e",
+    "operator-logging.md": "75e1c59885e438c7fd42ce3f9d47724a881ec799208e8e30c766b96ca2f0e5d1",
+    "operator-otel.md": "17a6172be77957192cc11cef6a5a29a7233bc3601a73056992763aae4b8b0d2a",
+    "operator-profiler.md": "6aec57c57ba8d8d27efb4a7065077659c391b51fd157307c90e8545d86ea2341",
+    "operator-pyspy.md": "b3b0bdc08e1c6c2d65a5da895f029b653d8d99bfccaa2c3c5f46c5da50d281ea",
+    "operator-v1.6.0-logfwd.md": "99ad463c36cbbe53910670914bdf228e6eec91a5ed58893b3cd8fc18e48f873b"
   }
 }

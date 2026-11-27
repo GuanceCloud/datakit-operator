@@ -1,8 +1,8 @@
-# v1.6.0 이하 버전의 logfwd 사용법
+# v1.6.x 이하 버전의 logfwd 사용법
 
-이 페이지는 레거시 배포 유지 관리용입니다. DataKit Operator v1.7.0 이상에서는 [현재 logfwd 주입 방식](operator-logfwd.md)을 사용하고 Annotation 기반 정적 구성을 새로 추가하지 마십시오.
+이 문서는 기존 `instances` 어노테이션을 사용하는 배포용입니다. 현재 버전은 [logfwd 사용법](operator-logfwd.md)을 참조하세요.
 
-이전 버전에서는 `admission.datakit/logfwd.instances` Annotation으로 사이드카를 활성화하는 동시에 수집 작업을 제공합니다. Annotation은 Deployment의 `.spec.template.metadata.annotations`에 추가해야 하며, 값은 JSON 배열 문자열입니다.
+DataKit의 `logfwdserver`를 활성화하고 Pod에서 `datakit_addr`의 `9533` 포트로 연결되는지 확인합니다. Deployment의 `spec.template.metadata.annotations`에 `admission.datakit/logfwd.instances`를 설정합니다. 이 어노테이션으로 사이드카를 활성화하고 수집 작업을 JSON 배열 문자열로 전달합니다.
 
 ```json
 [
@@ -73,4 +73,4 @@ spec:
 kubectl get pod -l app=logging-demo -o jsonpath='{.items[0].spec.containers[*].name}'
 ```
 
-결과에 `datakit-logfwd`가 포함되어야 합니다. 레거시 Operator, YAML 및 logfwd 이미지는 호환되는 버전을 함께 사용해야 합니다. 업그레이드할 때는 현재 CRD 구성 방식으로 함께 마이그레이션하십시오.
+컨테이너 목록에 `datakit-logfwd`가 있는지 확인하고 로그 화면에서 `source=app`로 예시 기록을 검색합니다. 어노테이션 변경 후에는 Pod를 다시 만듭니다.

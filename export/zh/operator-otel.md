@@ -1,10 +1,10 @@
 # DataKit Operator 注入 OpenTelemetry
 
-DataKit Operator 从 [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0) 开始支持为 Java、Python 和 Node.js 应用注入 OpenTelemetry 自动探针。本功能使用 OpenTelemetry 官方自动注入镜像，并遵循其复制探针和设置启动环境的方式。
-
-在 `admission_inject_v2.otels` 中添加规则。若同一工作负载也匹配 Beacon，参见[探针选择](operator-otel.md#otel-ddtrace-conflict)。
+从 [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0) 起，DataKit Operator 可以通过 OpenTelemetry 官方镜像为 Java、Python 和 Node.js 应用注入自动探针。
 
 ## 使用前准备 {#otel-prerequisites}
+
+[安装 DataKit Operator](datakit-operator.md#install)，并确保业务 Pod 可以访问下方的 DataKit 接收地址。
 
 ### 开启 DataKit OpenTelemetry 采集器 {#enable-datakit-otel}
 
@@ -25,23 +25,30 @@ Log:    http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs
 
 本页的示例规则只开启 Trace。需要采集 Metric 或 Log 时，将对应的 `OTEL_METRICS_EXPORTER` 或 `OTEL_LOGS_EXPORTER` 从 `none` 改为 `otlp`，不需要配置新的 DataKit 地址。应用和自动探针本身还必须能够产生相应信号。
 
-### 确认语言支持范围 {#otel-language-support}
+## 选择接入方式 {#otel-injection-modes}
 
-| 语言 | 支持范围 | 默认镜像 |
+在 Operator YAML 的 `admission_inject_v2.otels` 中设置选择条件。`namespace_selectors` 匹配命名空间，`label_selectors` 匹配 Pod 已有的标签。可以只配置其中一项。两项都配置时，两个数组各至少匹配一项。详见[选择条件的写法](datakit-operator.md#selectors-injection)。
+
+| 场景 | Operator 规则 | 业务工作负载 |
 | --- | --- | --- |
-| Java | OpenTelemetry Java Agent 支持的 JVM | `{{.OTelJavaImage}}` |
+| [平台统一注入](operator-otel.md#otel-config) | `check_annotation: false`（字段默认值），在 `image` 中指定版本。 | 业务 YAML 无需改动。即使 Pod 有版本 Annotation，也使用规则的镜像。 |
+| [业务方逐个启用](operator-otel.md#otel-annotations) | 保留选择条件，将同一条规则设为 `check_annotation: true`。 | 在目标 Deployment 的 `spec.template.metadata.annotations` 中设置该语言的版本 Annotation，已有的可沿用。选择条件不匹配时，添加 Annotation 也不会命中这条规则。 |
+
+## 支持范围与镜像 {#otel-language-support}
+
+当前示例使用下列注入镜像。各语言的其他版本见 GHCR。 [Java](https://github.com/open-telemetry/opentelemetry-operator/pkgs/container/opentelemetry-operator%2Fautoinstrumentation-java){:target="_blank"} · [Node.js](https://github.com/open-telemetry/opentelemetry-operator/pkgs/container/opentelemetry-operator%2Fautoinstrumentation-nodejs){:target="_blank"} · [Python](https://github.com/open-telemetry/opentelemetry-operator/pkgs/container/opentelemetry-operator%2Fautoinstrumentation-python){:target="_blank"}
+
+| 语言 | 业务运行时 | 注入镜像 |
+| --- | --- | --- |
+| Java | [Java 8 及以上](https://opentelemetry.io/docs/zero-code/java/agent/){:target="_blank"} | `{{.OTelJavaImage}}` |
 | Python | Python 3.10 到 3.14；仅 glibc Linux | `{{.OTelPythonImage}}` |
-| Node.js | Node.js 20.6 及以上；支持 glibc 和 Alpine/musl | `{{.OTelNodeJSImage}}` |
+| Node.js | Node.js 22.15.0 及以上，CommonJS；glibc 或 Alpine/musl | `{{.OTelNodeJSImage}}` |
 
-Python 2、Python 3.9 及以下和 Alpine/musl Python 镜像不在支持范围内。Node.js 当前支持常规 CommonJS 应用，不支持 ESM、bundler 或自定义 loader。OpenTelemetry 官方 Operator 目前尚未正式支持 PHP 自动注入。官方已提供 PHP 自动注入镜像，但尚未提供对应的 Instrumentation 配置和标准注入流程，因此 DataKit Operator 暂不支持 OTel PHP 注入。
+Node.js 不支持 ESM、bundler 或自定义 loader。Operator 不检测运行时，请为每种语言选择符合上表条件的 Pod。
 
-Operator 不会自动判断这些条件。请使用互斥的 Namespace 或 Label Selector，只让符合条件的 Pod 匹配对应规则。
+## 配置注入规则 {#otel-config}
 
-## Operator 配置 {#otel-config}
-
-`otels` 与 `beacons`、`ddtraces` 平级，发布模板中的默认值为 `[]`。下面的配置同时包含 Java、Python 和 Node.js 规则。编辑现有 `jsonconfig` 时，将其中的 `otels` 数组整体替换到 `admission_inject_v2.otels`，保留 `admission_inject_v2` 下的其他配置。
-
-所有规则使用 `"namespace_selectors": ["*"]`，但只有带对应语言标签的 Pod 才会匹配，因此可以跨 Namespace 使用而不会自动注入未标记的 Pod。三个规则默认只导出 Trace。
+在 Operator 的 `admission_inject_v2.otels` 中添加规则，保留已有规则的顺序。默认值为 `[]`。以下 Java 规则只导出 Trace，匹配 `production` 中已有 `app=order-service` 标签的 Pod。
 
 ```json
 {
@@ -50,74 +57,10 @@ Operator 不会自动判断这些条件。请使用互斥的 Namespace 或 Label
             {
                 "name": "otel-java",
                 "language": "java",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/otel-language=java"],
+                "namespace_selectors": ["^production$"],
+                "label_selectors": ["app=order-service"],
                 "check_annotation": false,
                 "image": "{{.OTelJavaImage}}",
-                "envs": {
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
-                    "OTEL_TRACES_EXPORTER": "otlp",
-                    "OTEL_LOGS_EXPORTER": "none",
-                    "OTEL_METRICS_EXPORTER": "none",
-                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
-            },
-            {
-                "name": "otel-python",
-                "language": "python",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/otel-language=python"],
-                "check_annotation": false,
-                "image": "{{.OTelPythonImage}}",
-                "envs": {
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
-                    "OTEL_TRACES_EXPORTER": "otlp",
-                    "OTEL_LOGS_EXPORTER": "none",
-                    "OTEL_METRICS_EXPORTER": "none",
-                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
-            },
-            {
-                "name": "otel-nodejs",
-                "language": "nodejs",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/otel-language=nodejs"],
-                "check_annotation": false,
-                "image": "{{.OTelNodeJSImage}}",
                 "envs": {
                     "POD_NAME": "{fieldRef:metadata.name}",
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
@@ -148,9 +91,9 @@ Operator 不会自动判断这些条件。请使用互斥的 Namespace 或 Label
 }
 ```
 
-环境变量保持配置顺序。每条规则中的 `POD_NAME`、`POD_NAMESPACE` 和 `NODE_NAME` 必须位于引用它们的 `OTEL_RESOURCE_ATTRIBUTES` 之前。
+接入 Python 或 Node.js 时，复制这条规则，修改 `name` 和选择条件，将 `language` 改为 `python` 或 `nodejs`，并从[镜像表](operator-otel.md#otel-language-support)选择对应的 `image`。三种语言共用相同的导出配置。保留环境变量顺序，`OTEL_RESOURCE_ATTRIBUTES` 引用的变量必须先定义。
 
-常用字段如下：
+### 字段说明 {#otel-rule-fields}
 
 | 字段 | 说明 |
 | --- | --- |
@@ -164,39 +107,11 @@ Operator 不会自动判断这些条件。请使用互斥的 Namespace 或 Label
 | `envs` | 注入所有普通业务容器的环境变量 |
 | `resources` | init Container 的资源配置；缺失或非法时使用默认值 |
 
-三个规则使用的语言标签和镜像如下：
+同一种探针有多条规则时，Operator 按配置顺序使用第一条满足选择条件和 Annotation 要求的规则。
 
-| 语言 | Label | 镜像 |
-| --- | --- | --- |
-| Java | `admission.datakit/otel-language=java` | `{{.OTelJavaImage}}` |
-| Python | `admission.datakit/otel-language=python` | `{{.OTelPythonImage}}` |
-| Node.js | `admission.datakit/otel-language=nodejs` | `{{.OTelNodeJSImage}}` |
+## 通过 Annotation 控制注入 {#otel-annotations}
 
-为 Pod 设置对应的 OTel 语言标签。若该 Pod 同时匹配 Beacon 规则，显式设置 `admission.datakit/beacon.enabled: "false"`。完整 Deployment 参见后文。
-
-Selector 和 Annotation 的通用规则参见 [DataKit Operator 注入规则](datakit-operator.md#datakit-operator-inject)。同一个 Pod 匹配多条 OTel 规则时，Operator 只使用第一条符合 annotation 条件的规则；第一条规则的语言或镜像配置错误时也不会回退。
-
-## 各语言的注入方式 {#otel-injection}
-
-所有语言都会增加：
-
-- `datakit-otel-lib-init` init Container；
-- `datakit-otel-auto-instrument` EmptyDir 卷；
-- 规则中配置的 `OTEL_*` 等环境变量。
-
-不同语言的探针加载方式如下：
-
-| 语言 | init Container 复制方式 | 挂载和启动环境 |
-| --- | --- | --- |
-| Java | 将镜像中的 `/javaagent.jar` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-java`，向 `JAVA_TOOL_OPTIONS` 追加 `-javaagent:/otel-auto-instrumentation-java/javaagent.jar` |
-| Python | 将镜像中的 `/autoinstrumentation/` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-python`，在 `PYTHONPATH` 首尾加入自动初始化目录和探针目录，通过 `sitecustomize.py` 加载 |
-| Node.js | 将镜像中的 `/autoinstrumentation/` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-nodejs`，向 `NODE_OPTIONS` 追加 `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` |
-
-Operator 会保留已有的普通字符串启动参数。启动变量使用 `valueFrom`、出现重复项或存在探针冲突时，会跳过 OTel 注入并记录原因。
-
-## Annotation 与版本 {#otel-annotations}
-
-`admission.datakit/otel.enabled: "false"` 可以为单个 Pod 禁用 OTel。该开关始终生效，与 `check_annotation` 无关。
+要让单个工作负载停用 OTel，在 Pod 模板上设置 `admission.datakit/otel.enabled: "false"`。即使将开关设为 `"true"`，Pod 仍须满足规则的选择条件和该规则要求的 Annotation。要停用所有链路探针，设置 `admission.datakit/tracing.enabled: "false"`。
 
 当规则设置 `check_annotation: true` 时，Pod 还必须提供对应语言的版本注解：
 
@@ -208,34 +123,31 @@ Operator 会保留已有的普通字符串启动参数。启动变量使用 `val
 
 版本值只替换规则 `image` 的 tag，不会改变镜像仓库或名称。平台统一管理版本时建议保持 `check_annotation: false`。
 
-## 与 Beacon、DDTrace 的关系 {#otel-ddtrace-conflict}
-
-优先级、互斥和开关见[注入规则](datakit-operator.md#datakit-operator-inject)。
-
-为 OTel 工作负载显式关闭 Beacon 和 DDTrace。
+要让 `production` 中带有 `app=order-service` 的 Java 工作负载自行选择版本，将上例规则的 `check_annotation` 改为 `true`，再在 Deployment 的 Pod 模板中指定 tag。
 
 ```yaml
-admission.datakit/beacon.enabled: "false"
-admission.datakit/ddtrace.enabled: "false"
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/otel-java-lib.version: "2.34.0-1"
 ```
 
-保留已有 OpenTelemetry 时，保留对应的 `otels` 规则。
+### 与 Beacon、DDTrace 的关系 {#otel-ddtrace-conflict}
 
-## `runAsNonRoot` 保护 {#otel-run-as-non-root}
+同一 Pod 最多注入一种链路探针，依次检查 Beacon → OTel → DDTrace。当前探针没有符合条件的规则时，才检查下一种。如果目标 Pod 也符合 Beacon 规则，请缩小 Beacon 规则的范围，或在该 Pod 模板中设置以下开关。OTel 规则被选中后，Operator 会跳过 DDTrace。
 
-OpenTelemetry 官方自动注入镜像的默认用户可能与业务 Pod 的安全策略不一致。Operator 会沿用第一个业务容器的 SecurityContext 创建 OTel init Container。
-
-如果 init Container 的有效配置为 `runAsNonRoot: true`，但没有明确设置非零 `runAsUser`，Kubernetes 可能因无法确认镜像以非 root 用户运行而拒绝启动。为避免注入导致业务 Pod 卡在初始化阶段，Operator 会跳过整个 OTel 注入，并记录包含以下原因的 warning：
-
-```text
-reason=run_as_non_root_without_run_as_user
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/beacon.enabled: "false"
 ```
-
-需要在这类 Pod 中启用 OTel 时，请为第一个业务容器或 Pod 明确配置一个与所用 OTel 镜像兼容的非零 `runAsUser`。在 `runAsNonRoot: true` 的情况下，私有镜像即使实际使用非 root 用户，缺少显式 `runAsUser` 时也会被保守跳过。
 
 ## Deployment 示例 {#otel-example}
 
-下面的 Java Deployment 会匹配前面的配置：
+这个 Deployment 匹配前面的 Java 规则。应用前，将 `example/order-service:1.0.0` 换成自己的 Java 应用镜像。
 
 ```yaml
 apiVersion: apps/v1
@@ -252,11 +164,6 @@ spec:
     metadata:
       labels:
         app: order-service
-        admission.datakit/otel-language: java
-      annotations:
-        admission.datakit/beacon.enabled: "false"
-        admission.datakit/otel.enabled: "true"
-        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app
@@ -266,29 +173,38 @@ spec:
               containerPort: 8080
 ```
 
-将标签值改为 `python` 或 `nodejs`，即可匹配对应语言规则。业务镜像必须符合前述支持范围。
+## 验证注入与链路 {#otel-verify}
 
-## 验证与排查 {#otel-verify}
-
-创建 Pod 后检查注入结果：
+如果直接改了 ConfigMap，先重启 Operator。重新创建业务 Pod 后，查看每个新 Pod 的 init 容器。
 
 ```shell
-kubectl -n production get pod -l app=order-service -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n production get pods -l app=order-service \
+  -o custom-columns='POD:.metadata.name,INIT:.spec.initContainers[*].name'
 ```
 
-最终 Pod 应包含 `datakit-otel-lib-init`、`datakit-otel-auto-instrument`、对应语言的挂载、启动环境以及 `OTEL_*` 环境变量。随后向应用发起真实请求，并在页面查询：
-
-```text
-service:order-service
-source:opentelemetry
-```
-
-常见问题：
+`datakit-otel-lib-init` 出现在 `INIT` 列中，说明探针已注入。向应用发起一次请求，然后在 APM 的链路列表中按服务名 `order-service` 筛选。
 
 未注入或 init 容器失败时，见[通用排查](datakit-operator.md#debug)。
 
 - 有注入但没有数据：确认 DataKit 已开启 `opentelemetry` input、OTLP 地址可达、业务框架受自动探针支持，并产生一次真实请求。
 - 需要回滚：删除或禁用 OTel 规则，然后重新创建已经注入的 Pod。
+
+### `runAsNonRoot` 保护 {#otel-run-as-non-root}
+
+如果 Operator 日志出现 `reason=run_as_non_root_without_run_as_user`，请在 Pod 或第一个业务容器上将 `runAsUser` 设为与 OTel 镜像兼容的非零 UID，然后重建 Pod。
+
+## 常见问题（FAQ） {#otel-faq}
+
+### 不同语言的业务容器会改什么？ {#otel-injection}
+
+Operator 在创建 Pod 时加入 `datakit-otel-lib-init` 和 `datakit-otel-auto-instrument` EmptyDir。init 容器复制探针，业务容器挂载该卷，并在启动时加载对应探针。规则中的 `envs` 会注入普通业务容器。
+
+| 语言 | init Container 复制方式 | 挂载和启动环境 |
+| --- | --- | --- |
+| Java | 将镜像中的 `/javaagent.jar` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-java`，向 `JAVA_TOOL_OPTIONS` 追加 `-javaagent:/otel-auto-instrumentation-java/javaagent.jar` |
+| Python | 将镜像中的 `/autoinstrumentation/` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-python`，在 `PYTHONPATH` 首尾加入自动初始化目录和探针目录，通过 `sitecustomize.py` 加载 |
+| Node.js | 将镜像中的 `/autoinstrumentation/` 复制到共享卷 | 挂载 `/otel-auto-instrumentation-nodejs`，向 `NODE_OPTIONS` 追加 `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` |
+
+如果启动参数冲突导致注入被跳过，请在 Operator 日志中查看具体原因。
 
 :material-bullhorn-outline: DDTrace 是由 Datadog 发起并开源的链路追踪项目，相关著作权归 Datadog 及其他贡献者所有。<<<custom_key.brand_name>>>支持 DDTrace 的数据上报，具体使用遵循相应项目的开源许可证。

@@ -1,12 +1,12 @@
 # DataKit Operator 注入日志采集配置
 
-DataKit Operator 可以为新建 Pod 添加 `datakit/logs` Annotation，并根据文件日志路径创建或复用 EmptyDir 卷。这样无需在每个 Deployment 中重复维护日志 Annotation 和目录挂载。
+要由节点上的 DataKit 直接采集日志，可让 Operator 为新建 Pod 写入 `datakit/logs` Annotation。文件日志会按规则挂载目录；标准输出日志只需 Annotation。
 
-该功能适用于 DataKit 直接采集 Kubernetes Pod 文件日志。需要 Sidecar 将日志转发到 DataKit 时，请使用 [logfwd 注入](operator-logfwd.md)。
+先[安装 Operator](datakit-operator.md#install)，并确认 DataKit 已启用[容器日志采集](../integrations/container-log.md)。要通过 Sidecar 转发文件日志，请使用 [logfwd](operator-logfwd.md)。
 
 ## Operator 配置 {#logging-config}
 
-在 `admission_mutate.loggings` 中添加规则：
+在 Operator 的 `admission_mutate.loggings` 中配置规则，命名空间和标签都要匹配。下面的规则复用 `middleware` 命名空间中 Pod 已有的 `app=direct-logs` 标签。业务 YAML 无需添加标签或 Annotation。
 
 ```json
 {
@@ -14,7 +14,7 @@ DataKit Operator 可以为新建 Pod 添加 `datakit/logs` Annotation，并根�
         "loggings": [
             {
                 "namespace_selectors": ["^middleware$"],
-                "label_selectors": ["app=logging"],
+                "label_selectors": ["app=direct-logs"],
                 "config": "[{\"disable\":false,\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"logging-demo\"}]"
             }
         ]
@@ -28,9 +28,9 @@ DataKit Operator 可以为新建 Pod 添加 `datakit/logs` Annotation，并根�
 | `label_selectors` | Pod Label Selector 数组，必须至少配置一个可匹配项 |
 | `config` | 写入 `datakit/logs` 的 JSON 数组字符串 |
 
-Namespace 和 Label 两个维度必须同时匹配。同一维度中的多个 selector 按“或”匹配；多条规则按配置顺序使用第一条匹配项。
+同一数组中任一项匹配即可。多条规则匹配时，使用配置顺序中的第一条。
 
-`config` 必须是有效 JSON。Operator 会解析其中未禁用的 `type: "file"` 配置，从 `path` 提取目录并进行挂载。`stdout` 配置只写入 Annotation，不需要新增卷。
+`config` 是写入 Pod 的 JSON 数组字符串。示例采集 `/var/log/app/*.log`，日志来源为 `logging-demo`。
 
 ## 注入结果 {#logging-injection-result}
 
@@ -51,41 +51,41 @@ spec:
       emptyDir: {}
 ```
 
-Operator 会将目录挂载到所有普通业务容器：
-
-- 如果该路径已经挂载 EmptyDir，则复用原有卷。
-- 如果没有对应挂载，则创建新的 EmptyDir。
-- 如果该路径已经使用其他类型的卷，则记录 warning 并跳过该路径。
-- 如果 Pod 已有 `datakit/logs` Annotation，则保留用户配置，不再修改 Annotation 或卷。
+Operator 在普通业务容器中复用或创建 `emptyDir` 挂载。若 Pod 已有 `datakit/logs`，则保留已有配置和挂载。
 
 ## Deployment 示例 {#logging-example}
+
+在 `middleware` 命名空间运行以下 Deployment。容器每 5 秒写入 `/var/log/app/app.log`，Operator 按上面的规则添加采集配置和挂载。
 
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: logging-demo
+  name: direct-logs
   namespace: middleware
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: logging
+      app: direct-logs
   template:
     metadata:
       labels:
-        app: logging
+        app: direct-logs
     spec:
       containers:
         - name: app
-          image: nginx:1.25
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-创建 Pod 后检查：
+直接修改 Operator ConfigMap 后，重启 Operator，再创建或重建目标 Pod。检查新 Pod 的 Annotation 和应用实际写入的文件。
 
 ```shell
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pod -l app=direct-logs -o yaml
+kubectl -n middleware exec deployment/direct-logs -c app -- tail -n 1 /var/log/app/app.log
 ```
 
-最终 Pod 应包含 `datakit/logs` Annotation，以及 `/var/log/app` 对应的 EmptyDir 和挂载。修改规则后需要重新创建 Pod 才能生效。
+新 Pod 中应有 `datakit/logs` 和 `/var/log/app` 挂载。到日志页面按 `source=logging-demo` 查询，应能看到文件中的 `sample log`。

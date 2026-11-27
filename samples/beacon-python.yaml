@@ -12,11 +12,6 @@ spec:
     metadata:
       labels:
         app: beacon-python-demo
-        admission.datakit/beacon-language: python
-      annotations:
-        admission.datakit/beacon.enabled: "true"
-        admission.datakit/otel.enabled: "false"
-        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app

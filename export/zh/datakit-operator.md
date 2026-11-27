@@ -21,10 +21,10 @@ Admission 采用 fail-open：注入失败时 Operator 会记录日志，但不�
 | [Beacon 自动注入](operator-beacon.md) | 支持 Java、Node.js 和 Python |
 | [OpenTelemetry 自动注入](operator-otel.md) | 支持 Java、Node.js 和 Python |
 | [DDTrace 自动注入](operator-ddtrace.md) | 支持 Java、Node.js、Python 和 PHP |
-| [logfwd 注入](operator-logfwd.md) | 通过 Sidecar 采集未写入容器标准输出的文件日志 |
-| [Flameshot 注入](operator-flameshot.md) | 动态采集应用 Profiling 数据 |
-| [Profiler 注入](operator-asyncprofile.md) | 兼容旧版 async-profiler、[py-spy](operator-pyspy.md) 等注入方式 |
-| [Logging 配置注入](operator-logging.md) | 添加 `datakit/logs` 注解以及对应的文件卷挂载 |
+| [logfwd 注入](operator-logfwd.md) | 由 Pod 内的 Sidecar 将业务文件日志转发到 DataKit |
+| [Flameshot 注入](operator-flameshot.md) | 定时或按 CPU、内存阈值为 Java、Python 和 Go 进程采样 |
+| [旧版 Profiler 注入](operator-profiler.md) | 使用 async-profiler 采样 Java 应用，使用 py-spy 采样 CPython 应用 |
+| [日志配置注入](operator-logging.md) | 由节点上的 DataKit 直接采集，Operator 写入 `datakit/logs` 并挂载文件日志目录 |
 | [Cluster API](datakit-operator.md#cluster-api) | 代理查询集群内 Pod 数据，降低 DataKit 直接访问 API Server 的压力 |
 | [中心选举协调](datakit-operator.md#central-election) | 使用 Kubernetes Lease 为集群内 DataKit 裁决 Collection Leader |
 
@@ -39,20 +39,11 @@ Admission 采用 fail-open：注入失败时 Operator 会记录日志，但不�
 <!-- markdownlint-disable MD046 -->
 === "Deployment"
 
-    下载 [*datakit-operator.yaml*](https://static.<<<custom_key.brand_main_domain>>>/datakit-operator/datakit-operator.yaml){:target="_blank"} 并安装：
+    如果集群里还没有 `datakit` 命名空间，先执行 `kubectl create namespace datakit`。然后下载并应用[*datakit-operator.yaml*](https://static.<<<custom_key.brand_main_domain>>>/datakit-operator/datakit-operator.yaml){:target="_blank"}。
 
     ```shell
-    kubectl create namespace datakit
     wget https://static.<<<custom_key.brand_main_domain>>>/datakit-operator/datakit-operator.yaml
     kubectl apply -f datakit-operator.yaml
-    kubectl get pod -n datakit
-    ```
-
-    Pod 正常启动后应显示为 `Running`：
-
-    ```text
-    NAME                                READY   STATUS    RESTARTS   AGE
-    datakit-operator-f948897fb-5w5nm    1/1     Running   0          15s
     ```
 
 === "Helm"
@@ -69,38 +60,32 @@ Admission 采用 fail-open：注入失败时 Operator 会记录日志，但不�
         -n datakit --create-namespace
     ```
 
-    查看部署状态：
+    ??? note "使用 Helm 升级"
 
-    ```shell
-    helm -n datakit list
-    ```
+        升级前，先导出自定义值。
 
-    升级：
+        ```shell
+        helm -n datakit get values datakit-operator -o yaml > values.yaml
+        ```
 
-    先导出自定义值。
+        如需跟随新 Chart 的镜像版本，请移除旧的 `image.tag`。自定义 `configmap.jsonconfig` 会覆盖新 Chart 的默认规则。`helm get values` 默认只导出自定义值。若依赖旧 Chart 默认的 DDTrace Java 规则，请在升级前备份正在使用的 `jsonconfig`，并将该规则带入新配置。
 
-    ```shell
-    helm -n datakit get values datakit-operator -o yaml > values.yaml
-    ```
+        ```shell
+        helm upgrade datakit-operator datakit-operator --reset-values \
+            <<<% if custom_key.brand_key == 'guance' -%>>>
+            --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
+            <<<% else -%>>>
+            --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/truewatch \
+            <<<% endif -%>>>
+            -n datakit \
+            -f values.yaml
+        ```
 
-    如需跟随新 Chart 的镜像版本，请移除旧的 `image.tag`。自定义 `configmap.jsonconfig` 会覆盖新 Chart 的默认规则。`helm get values` 默认只导出自定义值。若依赖旧 Chart 默认的 DDTrace Java 规则，请在升级前备份正在使用的 `jsonconfig`，并将该规则带入新配置。
+    ??? note "使用 Helm 卸载"
 
-    ```shell
-    helm upgrade datakit-operator datakit-operator --reset-values \
-        <<<% if custom_key.brand_key == 'guance' -%>>>
-        --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
-        <<<% else -%>>>
-        --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/truewatch \
-        <<<% endif -%>>>
-        -n datakit \
-        -f values.yaml
-    ```
-
-    卸载：
-
-    ```shell
-    helm uninstall datakit-operator -n datakit
-    ```
+        ```shell
+        helm uninstall datakit-operator -n datakit
+        ```
 
 ???+ attention
 
@@ -108,37 +93,179 @@ Admission 采用 fail-open：注入失败时 Operator 会记录日志，但不�
     - 出现 `InvalidImageName` 或镜像拉取失败时，请检查镜像地址、仓库权限和节点网络。
 <!-- markdownlint-enable MD046 -->
 
+### 验证安装 {#verify-install}
+
+等待 Operator 就绪，再用默认 Java Beacon 规则验证注入。下面的服务端 dry-run 会经过集群的 Webhook，集群不会保存 Pod 或拉取镜像。
+
+```shell
+kubectl -n datakit rollout status deployment/datakit-operator --timeout=2m
+kubectl -n default run datakit-injection-check \
+  --image=eclipse-temurin:17-jre \
+  --annotations='admission.datakit/beacon-java-lib.version=1.3.4' \
+  --dry-run=server -o jsonpath='{.spec.initContainers[*].name}{"\n"}'
+```
+
+输出包含 `datakit-beacon-lib-init` 表示 Webhook 已为这次请求注入 Beacon。如果自定义过规则，请按实际规则调整命名空间、标签和 Annotation。预期的 init 容器未出现时，见[注入排查](datakit-operator.md#debug)。
+
 ### 配置说明 {#jsonconfig}
 
-Operator 配置使用 JSON 格式。部署清单通常将配置保存在 ConfigMap 中，并通过 `ENV_JSON_CONFIG` 环境变量加载。
+先查看集群中已配置的规则。接入新功能时，把对应指南中的规则加到现有配置里，保留其他功能的配置。
 
-从 v1.8.0 开始使用 `admission_inject_v2`：
+```shell
+kubectl -n datakit get configmap datakit-operator-config -o jsonpath='{.data.jsonconfig}{"\n"}'
+```
+
+使用单文件 YAML 部署时，编辑 `datakit-operator-config` ConfigMap 的 `data.jsonconfig`。使用 Helm 时，编辑 values 中的 `configmap.jsonconfig` 并执行 Helm 升级。直接修改 ConfigMap 后，重启 Operator，再重建需要应用新规则的业务 Pod。
+
+从 v1.7.0 起，注入规则位于 `admission_inject_v2`。发布模板包含[默认 Java Beacon 规则](operator-beacon.md#beacon-options)，`otels` 和 `ddtraces` 默认为空。
+
+#### 升级已有配置 {#upgrade-rules}
+
+升级前备份当前 `jsonconfig`。保留它即可沿用原规则。如果改用新版默认配置，请按工作负载检查以下几项。
+
+- **Beacon**：原先靠 `admission.datakit/beacon-language=java` 标签接入的应用，可改用默认规则的版本注解，或在 Operator 中配置匹配已有标签的规则。
+- **DDTrace 和 OTel**：继续使用时，将原规则带入新配置，并确保 Beacon 不会先选中这些应用。切换到 Beacon 时，先验证 DataKit 的 `opentelemetry` 采集器，再配置 Beacon 并重建 Pod。
+- **logfwd 和 Flameshot**：默认规则用 `^default$` 精确匹配命名空间。要继续覆盖 `default-test` 等其他命名空间，请显式添加选择条件。Flameshot 还需要配置 `processes`。
+
+旧版 `admission_inject` 配置仍然兼容。旧配置中有效的 `ddtrace`、`logfwd` 或 `profiler` 会分别覆盖对应的 v2 规则，升级时不要同时维护两套有效配置。
+
+## 注入规则 {#datakit-operator-inject}
+
+在 Operator YAML 中，`namespace_selectors` 匹配 Pod 所在的命名空间，`label_selectors` 匹配 Pod 已有的标签。对于支持 `check_annotation` 的功能，选中 Pod 后按下表决定是否还需 Annotation。
+
+| Operator 规则 | 业务方需要做什么 |
+| --- | --- |
+| `check_annotation: false`（默认） | 沿用已有命名空间和标签，例如 `app=order-service`。匹配后自动注入，业务 YAML 无需改动。 |
+| `check_annotation: true` | 在匹配的工作负载上，为 Pod 模板添加[该功能要求的 Annotation](datakit-operator.md#check-annotation-config)。 |
+
+### Selector 配置 {#selectors-injection}
+
+`namespace_selectors` 和 `label_selectors` 都是数组：
+
+- 同一数组中的多个 selector 按“或”匹配。
+- 两个数组同时配置时，namespace 和 label 两个维度都必须匹配。
+- 注入规则至少配置一组 selector。只配置一组时，匹配该组即可。
+- 日志配置注入（`admission_mutate.loggings`）需要同时配置两组 selector。
+
+`namespace_selectors` 使用 Go 正则表达式。字符串 `"*"` 是匹配全部命名空间的简写；精确匹配建议使用 `^` 和 `$`。`label_selectors` 使用 Kubernetes Label Selector 语法，并为 `=`、`==` 和 `!=` 扩展了 glob 匹配。
+
+下面的规则只匹配 `production` 命名空间中带有 `app=order-service` 标签的 Pod：
 
 ```json
 {
-    "server_listen": "0.0.0.0:9543",
-    "log_level": "info",
-    "admission_inject_v2": {
-        "beacons": [],
-        "otels": [],
-        "ddtraces": [],
-        "logfwds": [],
-        "flameshots": [],
-        "profilers": []
-    },
-    "admission_mutate": {
-        "loggings": []
+    "namespace_selectors": ["^production$"],
+    "label_selectors": ["app=order-service"]
+}
+```
+
+链路探针按 Beacon → OpenTelemetry → DDTrace 的顺序选择。每种探针取第一条满足选择条件和 Annotation 要求的规则。Operator 不检测应用语言，请用选择条件区分不同语言的工作负载。
+
+### Annotation 配置 {#annotation-injection}
+
+Annotation 需要添加到 Pod，或 Deployment 等控制器的 `.spec.template.metadata.annotations` 中。
+
+| Annotation | 作用 |
+| --- | --- |
+| `admission.datakit/enabled` | 控制 Operator 的全部 Pod 变更，优先级最高 |
+| `admission.datakit/tracing.enabled` | 同时控制 Beacon、OTel 和 DDTrace。设为 `false` 时仍可注入 logfwd 等其他功能 |
+| `admission.datakit/beacon.enabled` | 控制 Beacon 注入 |
+| `admission.datakit/otel.enabled` | 控制 OTel 注入 |
+| `admission.datakit/ddtrace.enabled` | 控制 DDTrace 注入 |
+| `admission.datakit/logfwd.enabled` | 控制 logfwd 注入 |
+| `admission.datakit/flameshot.enabled` | 控制 Flameshot 注入 |
+| `admission.datakit/profiler.enabled` | 控制旧版 Profiler 注入 |
+
+开关设为 `false` 会禁用对应功能。缺失或无法解析时按 `true` 处理。设为 `true` 的 Pod 仍须满足规则的选择条件和 Annotation 要求。
+
+### `check_annotation` {#check-annotation-config}
+
+| 功能 | `check_annotation: true` 时要求的 Annotation |
+| --- | --- |
+| Beacon | `admission.datakit/beacon-<language>-lib.version` |
+| OTel | `admission.datakit/otel-<language>-lib.version` |
+| DDTrace | `admission.datakit/<language>-lib.version` |
+| Profiler | `admission.datakit/<language>-profiler.version` |
+| logfwd | `admission.datakit/logfwd.instances` |
+
+非空版本值替换规则 `image` 的 tag，保留镜像仓库和名称。logfwd 的 Annotation 提供的是采集配置。
+
+### 镜像拉取策略 {#image-pull-policy}
+
+在 `admission_inject_v2` 的注入规则中，`image_pull_policy` 与 `image` 同级，可选 `Always`（默认）、`IfNotPresent` 或 `Never`。
+
+例如，将 `admission_inject_v2.beacons` 中对应的规则配置为：
+
+```json
+{
+    "name": "beacon-java",
+    "language": "java",
+    "namespace_selectors": ["^default$"],
+    "label_selectors": ["app=order-service"],
+    "image": "{{.BeaconJavaImage}}",
+    "image_pull_policy": "IfNotPresent"
+}
+```
+
+`IfNotPresent` 在节点已有镜像时复用本地镜像；`Never` 要求节点预先拥有镜像。建议使用固定版本，避免同名可变标签继续使用缓存中的旧镜像。该配置仅控制新注入的容器，Helm 的 `image.pullPolicy` 仍只控制 Operator 自身的镜像。
+
+修改配置后重启 Operator，再重建业务 Pod。已有容器的策略不会被改写。废弃的 `admission_inject` 保持默认 `Always`；使用新配置时，需要移除会覆盖对应 v2 规则的有效旧配置。
+
+## 环境变量值引用 {#downwardapi}
+
+注入规则的 `envs` 支持字面量，也支持将占位符转换为 Kubernetes 原生的 `fieldRef`、`resourceFieldRef` 和 `secretKeyRef`。
+
+| 格式 | 说明 |
+| --- | --- |
+| `{fieldRef:metadata.name}` | Pod 名称 |
+| `{fieldRef:metadata.namespace}` | Pod 命名空间 |
+| `{fieldRef:metadata.uid}` | Pod UID |
+| `{fieldRef:metadata.annotations['<KEY>']}` | 指定 Pod Annotation |
+| `{fieldRef:metadata.labels['<KEY>']}` | 指定 Pod Label |
+| `{fieldRef:spec.serviceAccountName}` | ServiceAccount 名称 |
+| `{fieldRef:spec.nodeName}` | 节点名称 |
+| `{fieldRef:status.hostIP}` | 节点主 IP |
+| `{fieldRef:status.hostIPs}` | 节点双栈 IP |
+| `{fieldRef:status.podIP}` | Pod 主 IP |
+| `{resourceFieldRef:limits.cpu}` | 第一个业务容器的 CPU limit，单位为 CPU 核的 1/1000 |
+| `{resourceFieldRef:limits.memory}` | 第一个业务容器的内存 limit，单位为 MiB |
+| `{resourceFieldRef:requests.cpu}` | 第一个业务容器的 CPU request，单位为 CPU 核的 1/1000 |
+| `{resourceFieldRef:requests.memory}` | 第一个业务容器的内存 request，单位为 MiB |
+| `{secretKeyRef:<SECRET_NAME>.<KEY>}` | Pod 所在命名空间中的 Secret key |
+
+环境变量保持配置顺序，后面的值可以通过 Kubernetes `$(VAR)` 语法引用前面定义的变量：
+
+```json
+{
+    "envs": {
+        "POD_NAME": "{fieldRef:metadata.name}",
+        "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+        "RESOURCE_TAGS": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE)"
     }
 }
 ```
 
-上例仅展示配置结构。发布模板中的 Java Beacon 规则只匹配 `default` 命名空间中带有 `admission.datakit/beacon-language=java` 标签的 Pod。`otels` 和 `ddtraces` 默认为空。
+无法识别的占位符会作为普通字符串注入。`resourceFieldRef` 只引用第一个业务容器；如果该容器没有声明对应的 request 或 limit，该环境变量不会注入。
 
-Operator 不会自动识别容器语言。按[功能与文档](datakit-operator.md#supported-operator)选择探针。
+### `{secretKeyRef:*}` {#secretkeyref}
 
-升级前备份现有 `jsonconfig`。保留 DDTrace 时，将旧 `ddtraces` 规则带入新配置，并关闭对应工作负载的 Beacon。保留 OTel 时，同样需要保留原规则。切换到 Beacon 时，先开启并验证 DataKit 的 `opentelemetry` 采集，再按语言标记并重建 Pod。
+Secret 引用格式如下：
 
-旧版 `admission_inject` 配置仍然兼容。旧配置中有效的 `ddtrace`、`logfwd` 或 `profiler` 会分别覆盖对应的 v2 规则，升级时不要同时维护两套有效配置。
+```text
+{secretKeyRef:<secret-name>.<key>}
+```
+
+例如：
+
+```json
+{
+    "envs": {
+        "ACCESS_KEY_ID": "{secretKeyRef:flameshot-oss.access_key_id}",
+        "ACCESS_KEY_SECRET": "{secretKeyRef:flameshot-oss.access_key_secret}"
+    }
+}
+```
+
+Operator 不会读取 Secret，Kubernetes 会在容器启动时解析引用。Secret 必须和业务 Pod 位于同一个命名空间。Secret 或 key 不存在时，Pod 会进入 `CreateContainerConfigError`。由于 `.` 用作 Secret 名称与 key 的分隔符，此格式中的 Secret 名称不能包含 `.`。
 
 ## Cluster API {#cluster-api}
 
@@ -232,150 +359,6 @@ kubectl -n datakit rollout status deployment/datakit-operator
 
 补充权限后，按上文配置并重启 DataKit。缺少 Lease 对象不会报错；缺少 Lease 权限会使中心选举不可用，但不影响 DataKit Operator 的其他服务。
 
-## 注入规则 {#datakit-operator-inject}
-
-每项注入配置都必须先通过 selector 匹配 Pod。Annotation 可以拒绝注入，或在启用 `check_annotation` 时进一步限定注入，但不能脱离 selector 单独触发注入。
-
-### Selector 配置 {#selectors-injection}
-
-`namespace_selectors` 和 `label_selectors` 都是数组：
-
-- 同一数组中的多个 selector 按“或”匹配。
-- 两个数组同时配置时，namespace 和 label 两个维度都必须匹配。
-- 注入规则只配置一个维度时，仅使用该维度匹配；两个维度都未配置时禁用当前规则并继续检查后续规则。
-- Logging mutation 规则需要同时配置两个维度，缺少任一维度时禁用当前规则。
-
-`namespace_selectors` 使用 Go 正则表达式。字符串 `"*"` 是匹配全部命名空间的简写；精确匹配建议使用 `^` 和 `$`。`label_selectors` 使用 Kubernetes Label Selector 语法，并为 `=`、`==` 和 `!=` 扩展了 glob 匹配。
-
-Selector 数组中的空字符串、纯空白、非法 namespace 正则以及非法或空约束 label selector 都是无效项。Operator 启动时会记录 warning 并忽略无效项；如果某个已配置维度没有剩余的有效项，则禁用当前规则并继续检查后续规则。需要显式匹配全部命名空间时请使用 `"*"`。
-
-下面的规则只匹配 `production` 命名空间中带有 `admission.datakit/beacon-language=java` 标签的 Pod：
-
-```json
-{
-    "namespace_selectors": ["^production$"],
-    "label_selectors": ["admission.datakit/beacon-language=java"]
-}
-```
-
-探针按 Beacon → OpenTelemetry → DDTrace 的顺序选择。对同一种探针，使用配置顺序中首条满足 selector 和 annotation 的规则。选中后失败不回退。若从 Pod 配置中识别到已有探针，Operator 会跳过链路探针注入。用互斥标签区分语言。
-
-### Annotation 配置 {#annotation-injection}
-
-Annotation 需要添加到 Pod，或 Deployment 等控制器的 `.spec.template.metadata.annotations` 中。
-
-| Annotation | 作用 |
-| --- | --- |
-| `admission.datakit/enabled` | 控制 Operator 的全部 Pod 变更，优先级最高 |
-| `admission.datakit/tracing.enabled` | 同时控制 Beacon、OTel 和 DDTrace。设为 `false` 时仍可注入 logfwd 等其他功能 |
-| `admission.datakit/beacon.enabled` | 控制 Beacon 注入 |
-| `admission.datakit/otel.enabled` | 控制 OTel 注入 |
-| `admission.datakit/ddtrace.enabled` | 控制 DDTrace 注入 |
-| `admission.datakit/logfwd.enabled` | 控制 logfwd 注入 |
-| `admission.datakit/flameshot.enabled` | 控制 Flameshot 注入 |
-| `admission.datakit/profiler.enabled` | 控制旧版 Profiler 注入 |
-
-这些开关注解使用宽松语义：只有能够解析为 `false` 的值才会禁用相应功能；注解缺失或无法解析时按 `true` 处理。即使显式设置为 `true`，Pod 仍需匹配对应配置规则。
-
-### `check_annotation` {#check-annotation-config}
-
-Beacon、OTel、DDTrace、logfwd 和旧版 Profiler 规则支持 `check_annotation`：
-
-| 值 | 行为 |
-| --- | --- |
-| `false` | 默认值。selector 匹配后不要求版本或旧版配置 annotation |
-| `true` | selector 匹配后，还必须存在该规则对应的 annotation |
-
-对应关系如下：
-
-| 功能 | `check_annotation: true` 时要求的 Annotation |
-| --- | --- |
-| Beacon | `admission.datakit/beacon-<language>-lib.version` |
-| OTel | `admission.datakit/otel-<language>-lib.version` |
-| DDTrace | `admission.datakit/<language>-lib.version` |
-| Profiler | `admission.datakit/<language>-profiler.version` |
-| logfwd | `admission.datakit/logfwd.instances` |
-
-当 `check_annotation: true` 且 Pod 提供对应版本 annotation 时，Beacon、OTel、DDTrace 和 Profiler 会替换规则中 `image` 的 tag，但不会改变镜像仓库和镜像名称。功能开关注解始终生效，不受 `check_annotation` 影响。
-
-### 镜像拉取策略 {#image-pull-policy}
-
-`admission_inject_v2` 下的 Beacon、OTel、DDTrace、logfwd、Flameshot 和 Profiler 规则支持 `image_pull_policy`，与 `image` 同级。合法值为 `Always`、`IfNotPresent` 和 `Never`，区分大小写；缺失、空值或错误值（包括错误的 JSON 值类型）均使用 `Always`，错误值会记录 warning。
-
-例如，将 `admission_inject_v2.beacons` 中对应的规则配置为：
-
-```json
-{
-    "name": "beacon-java",
-    "language": "java",
-    "namespace_selectors": ["^default$"],
-    "label_selectors": ["admission.datakit/beacon-language=java"],
-    "image": "{{.BeaconJavaImage}}",
-    "image_pull_policy": "IfNotPresent"
-}
-```
-
-`IfNotPresent` 在节点已有镜像时复用本地镜像；`Never` 要求节点预先拥有镜像。建议使用固定版本，避免同名可变标签继续使用缓存中的旧镜像。该配置仅控制新注入的容器，Helm 的 `image.pullPolicy` 仍只控制 Operator 自身的镜像。
-
-修改配置后重启 Operator，再重建业务 Pod。已有容器的策略不会被改写。废弃的 `admission_inject` 保持默认 `Always`；使用新配置时，需要移除会覆盖对应 v2 规则的有效旧配置。
-
-## 环境变量值引用 {#downwardapi}
-
-注入规则的 `envs` 支持字面量，也支持将占位符转换为 Kubernetes 原生的 `fieldRef`、`resourceFieldRef` 和 `secretKeyRef`。
-
-| 格式 | 说明 |
-| --- | --- |
-| `{fieldRef:metadata.name}` | Pod 名称 |
-| `{fieldRef:metadata.namespace}` | Pod 命名空间 |
-| `{fieldRef:metadata.uid}` | Pod UID |
-| `{fieldRef:metadata.annotations['<KEY>']}` | 指定 Pod Annotation |
-| `{fieldRef:metadata.labels['<KEY>']}` | 指定 Pod Label |
-| `{fieldRef:spec.serviceAccountName}` | ServiceAccount 名称 |
-| `{fieldRef:spec.nodeName}` | 节点名称 |
-| `{fieldRef:status.hostIP}` | 节点主 IP |
-| `{fieldRef:status.hostIPs}` | 节点双栈 IP |
-| `{fieldRef:status.podIP}` | Pod 主 IP |
-| `{resourceFieldRef:limits.cpu}` | 第一个业务容器的 CPU limit，单位为 CPU 核的 1/1000 |
-| `{resourceFieldRef:limits.memory}` | 第一个业务容器的内存 limit，单位为 MiB |
-| `{resourceFieldRef:requests.cpu}` | 第一个业务容器的 CPU request，单位为 CPU 核的 1/1000 |
-| `{resourceFieldRef:requests.memory}` | 第一个业务容器的内存 request，单位为 MiB |
-| `{secretKeyRef:<SECRET_NAME>.<KEY>}` | Pod 所在命名空间中的 Secret key |
-
-环境变量保持配置顺序，后面的值可以通过 Kubernetes `$(VAR)` 语法引用前面定义的变量：
-
-```json
-{
-    "envs": {
-        "POD_NAME": "{fieldRef:metadata.name}",
-        "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-        "RESOURCE_TAGS": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE)"
-    }
-}
-```
-
-无法识别的占位符会作为普通字符串注入。`resourceFieldRef` 只引用第一个业务容器；如果该容器没有声明对应的 request 或 limit，该环境变量不会注入。
-
-### `{secretKeyRef:*}` {#secretkeyref}
-
-Secret 引用格式如下：
-
-```text
-{secretKeyRef:<secret-name>.<key>}
-```
-
-例如：
-
-```json
-{
-    "envs": {
-        "ACCESS_KEY_ID": "{secretKeyRef:flameshot-oss.access_key_id}",
-        "ACCESS_KEY_SECRET": "{secretKeyRef:flameshot-oss.access_key_secret}"
-    }
-}
-```
-
-Operator 不会读取 Secret，Kubernetes 会在容器启动时解析引用。Secret 必须和业务 Pod 位于同一个命名空间。Secret 或 key 不存在时，Pod 会进入 `CreateContainerConfigError`。由于 `.` 用作 Secret 名称与 key 的分隔符，此格式中的 Secret 名称不能包含 `.`。
-
 ## FAQ {#faq}
 
 ### 如何禁用特定 Pod 的全部变更？ {#disable-inject}
@@ -395,6 +378,10 @@ admission.datakit/enabled: "false"
 1. 检查全局开关 `admission.datakit/enabled` 和对应功能开关是否为 `false`。排查 Beacon、OpenTelemetry 或 DDTrace 时，还要检查 `admission.datakit/tracing.enabled`。
 1. `check_annotation: true` 时，是否存在正确的版本或配置 annotation。
 1. Operator 日志中是否有 selector、镜像、环境变量或安全上下文冲突的 warning。
+
+```shell
+kubectl -n datakit logs deployment/datakit-operator --since=10m
+```
 
 如果 Pod 卡在 init 阶段，检查 init 容器的事件和日志。镜像拉取失败时，核对镜像地址、节点网络和仓库凭据。
 

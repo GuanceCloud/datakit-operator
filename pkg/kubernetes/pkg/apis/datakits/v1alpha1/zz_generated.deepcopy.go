@@ -113,6 +113,11 @@ func (in *Config) DeepCopyInto(out *Config) {
 			(*out)[key] = val
 		}
 	}
+	if in.OutputCategories != nil {
+		in, out := &in.OutputCategories, &out.OutputCategories
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	return
 }
 

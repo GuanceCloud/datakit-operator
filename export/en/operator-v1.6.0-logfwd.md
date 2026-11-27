@@ -1,8 +1,8 @@
-# logfwd Usage in v1.6.0 and Earlier
+# logfwd Usage in v1.6.x and Earlier
 
-This page is retained only for legacy deployments. For DataKit Operator v1.7.0 and later, use the [current logfwd injection method](operator-logfwd.md) and do not add new static Annotation configurations.
+This page is for deployments that still use the legacy `instances` annotation. For current versions, see the [logfwd guide](operator-logfwd.md).
 
-Earlier versions used the `admission.datakit/logfwd.instances` Annotation both to enable the Sidecar and provide collection tasks. Add the Annotation to `.spec.template.metadata.annotations` in the Deployment. Its value is a JSON array string:
+Enable the DataKit `logfwdserver` input and check that Pods can reach `datakit_addr` on port `9533`. Set `admission.datakit/logfwd.instances` under `spec.template.metadata.annotations` in the Deployment. This annotation enables the sidecar and supplies its collection tasks as a JSON array encoded as a string.
 
 ```json
 [
@@ -73,4 +73,4 @@ After creation, run:
 kubectl get pod -l app=logging-demo -o jsonpath='{.items[0].spec.containers[*].name}'
 ```
 
-The result should include `datakit-logfwd`. The legacy Operator, YAML, and logfwd image must be used together; when upgrading, migrate all of them to the current CRD-based configuration.
+The container list should include `datakit-logfwd`. Filter by `source=app` in the log explorer to see the example records. Recreate Pods after changing the annotation.

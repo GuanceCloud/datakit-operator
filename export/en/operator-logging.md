@@ -1,12 +1,12 @@
 # Inject Log Configuration with DataKit Operator
 
-DataKit Operator can add the `datakit/logs` Annotation to newly created Pods and create or reuse EmptyDir volumes based on file log paths. This avoids repeatedly maintaining log Annotations and directory mounts in every Deployment.
+To collect logs directly with DataKit on the node, configure the Operator to write the `datakit/logs` annotation on new Pods. File logs use directory mounts from the rule. Standard output needs only the annotation.
 
-This feature is intended for DataKit to collect Kubernetes Pod file logs directly. To forward logs to DataKit through a Sidecar, use [logfwd injection](operator-logfwd.md).
+[Install the Operator](datakit-operator.md#install) and enable [container log collection](../integrations/container-log.md) in DataKit. To forward file logs through a sidecar, use [logfwd](operator-logfwd.md).
 
 ## Operator Configuration {#logging-config}
 
-Add a rule to `admission_mutate.loggings`:
+Configure a rule in `admission_mutate.loggings` in the Operator. Both the namespace and label must match. This rule uses the existing `app=direct-logs` label on Pods in `middleware`. The workload YAML needs no additional label or annotation.
 
 ```json
 {
@@ -14,7 +14,7 @@ Add a rule to `admission_mutate.loggings`:
         "loggings": [
             {
                 "namespace_selectors": ["^middleware$"],
-                "label_selectors": ["app=logging"],
+                "label_selectors": ["app=direct-logs"],
                 "config": "[{\"disable\":false,\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"logging-demo\"}]"
             }
         ]
@@ -28,9 +28,9 @@ Add a rule to `admission_mutate.loggings`:
 | `label_selectors` | Array of Pod Label Selectors; at least one matching entry is required |
 | `config` | JSON array string written to `datakit/logs` |
 
-Both the Namespace and Label dimensions must match. Multiple selectors within the same dimension are matched with OR; across multiple rules, the first matching entry in configuration order is used.
+One match per selector list is sufficient. If several rules match, the first in configuration order applies.
 
-`config` must be valid JSON. The Operator parses enabled configurations with `type: "file"`, extracts directories from `path`, and mounts them. A `stdout` configuration is written only to the Annotation and does not require a new volume.
+Set `config` to a JSON array encoded as a string. This example collects `/var/log/app/*.log` with the source `logging-demo`.
 
 ## Injection Result {#logging-injection-result}
 
@@ -51,41 +51,41 @@ spec:
       emptyDir: {}
 ```
 
-The Operator mounts the directory into all regular application containers:
-
-- If an EmptyDir is already mounted at the path, the existing volume is reused.
-- If the path has no corresponding mount, a new EmptyDir is created.
-- If another volume type is already mounted at the path, a warning is logged and that path is skipped.
-- If the Pod already has a `datakit/logs` Annotation, the user configuration is preserved and neither the Annotation nor volumes are modified.
+The Operator reuses or creates `emptyDir` mounts in regular application containers. If the Pod already has `datakit/logs`, it preserves the existing configuration and mounts.
 
 ## Deployment Example {#logging-example}
+
+Run this Deployment in the `middleware` namespace. The container writes to `/var/log/app/app.log` every five seconds. The rule above adds its collection configuration and mount.
 
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: logging-demo
+  name: direct-logs
   namespace: middleware
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: logging
+      app: direct-logs
   template:
     metadata:
       labels:
-        app: logging
+        app: direct-logs
     spec:
       containers:
         - name: app
-          image: nginx:1.25
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-After creating the Pod, check it with:
+After editing the Operator ConfigMap directly, restart the Operator and create or recreate the target Pods. Check the new Pod’s annotation and the file written by the application.
 
 ```shell
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pod -l app=direct-logs -o yaml
+kubectl -n middleware exec deployment/direct-logs -c app -- tail -n 1 /var/log/app/app.log
 ```
 
-The resulting Pod should contain the `datakit/logs` Annotation and the EmptyDir and mount corresponding to `/var/log/app`. Recreate the Pod after changing a rule for the change to take effect.
+The new Pod should have `datakit/logs` and a `/var/log/app` mount. In the log explorer, filter by `source=logging-demo` to find the `sample log` line.

@@ -1,12 +1,12 @@
 # DataKit Operator 로그 수집 구성 주입
 
-DataKit Operator는 새 Pod에 `datakit/logs` Annotation을 추가하고 파일 로그 경로에 따라 EmptyDir 볼륨을 생성하거나 재사용할 수 있습니다. 따라서 각 Deployment에서 로그 Annotation과 디렉터리 마운트를 반복해서 관리할 필요가 없습니다.
+노드의 DataKit으로 로그를 직접 수집하려면 Operator가 새 Pod에 `datakit/logs` 어노테이션을 쓰도록 설정합니다. 파일 로그에는 규칙에 따라 디렉터리를 마운트하고 표준 출력에는 어노테이션만 설정합니다.
 
-이 기능은 DataKit이 Kubernetes Pod의 파일 로그를 직접 수집하는 경우에 적합합니다. 사이드카를 통해 로그를 DataKit으로 전달하려면 [logfwd 주입](operator-logfwd.md)을 사용하십시오.
+[Operator를 설치](datakit-operator.md#install)하고 DataKit에서 [컨테이너 로그 수집](../integrations/container-log.md)을 활성화합니다. 사이드카로 파일 로그를 전달하려면 [logfwd](operator-logfwd.md)를 사용하세요.
 
 ## Operator 구성 {#logging-config}
 
-`admission_mutate.loggings`에 규칙을 추가합니다.
+Operator의 `admission_mutate.loggings`에 규칙을 설정합니다. 네임스페이스와 레이블이 모두 일치해야 합니다. 아래 규칙은 `middleware` 네임스페이스와 Pod의 기존 `app=direct-logs` 레이블을 사용합니다. 워크로드 YAML에 레이블이나 어노테이션을 추가할 필요가 없습니다.
 
 ```json
 {
@@ -14,7 +14,7 @@ DataKit Operator는 새 Pod에 `datakit/logs` Annotation을 추가하고 파일 
         "loggings": [
             {
                 "namespace_selectors": ["^middleware$"],
-                "label_selectors": ["app=logging"],
+                "label_selectors": ["app=direct-logs"],
                 "config": "[{\"disable\":false,\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"logging-demo\"}]"
             }
         ]
@@ -28,9 +28,9 @@ DataKit Operator는 새 Pod에 `datakit/logs` Annotation을 추가하고 파일 
 | `label_selectors` | Pod Label Selector 배열. 일치 가능한 항목을 하나 이상 구성해야 합니다. |
 | `config` | `datakit/logs`에 기록할 JSON 배열 문자열 |
 
-Namespace와 Label 두 조건이 모두 일치해야 합니다. 같은 조건의 여러 selector는 OR로 평가하며, 여러 규칙은 구성 순서에 따라 첫 번째로 일치하는 항목을 사용합니다.
+각 목록에서는 하나 이상 일치하면 됩니다. 규칙이 여러 개 일치하면 설정 순서상 첫 번째 규칙을 사용합니다.
 
-`config`는 유효한 JSON이어야 합니다. Operator는 비활성화되지 않은 `type: "file"` 구성을 파싱하고 `path`에서 디렉터리를 추출하여 마운트합니다. `stdout` 구성은 Annotation에만 기록하며 새 볼륨을 추가하지 않습니다.
+`config`에는 JSON 배열을 문자열로 지정합니다. 예시는 `/var/log/app/*.log`를 `logging-demo` 소스로 수집합니다.
 
 ## 주입 결과 {#logging-injection-result}
 
@@ -51,41 +51,41 @@ spec:
       emptyDir: {}
 ```
 
-Operator는 디렉터리를 모든 일반 애플리케이션 컨테이너에 마운트합니다.
-
-- 해당 경로에 EmptyDir가 이미 마운트되어 있으면 기존 볼륨을 재사용합니다.
-- 해당 마운트가 없으면 새 EmptyDir를 생성합니다.
-- 해당 경로에 다른 유형의 볼륨이 사용 중이면 warning을 기록하고 그 경로를 건너뜁니다.
-- Pod에 `datakit/logs` Annotation이 이미 있으면 사용자 구성을 유지하고 Annotation이나 볼륨을 변경하지 않습니다.
+Operator는 일반 앱 컨테이너에서 `emptyDir` 마운트를 재사용하거나 새로 만듭니다. Pod에 이미 `datakit/logs`가 있다면 기존 설정과 마운트를 유지합니다.
 
 ## Deployment 예시 {#logging-example}
+
+`middleware` 네임스페이스에서 다음 Deployment를 실행합니다. 컨테이너는 5초마다 `/var/log/app/app.log`에 쓰고 Operator는 위 규칙에 따라 수집 설정과 마운트를 추가합니다.
 
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: logging-demo
+  name: direct-logs
   namespace: middleware
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: logging
+      app: direct-logs
   template:
     metadata:
       labels:
-        app: logging
+        app: direct-logs
     spec:
       containers:
         - name: app
-          image: nginx:1.25
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-Pod를 생성한 후 다음을 확인합니다.
+Operator ConfigMap을 직접 수정했다면 Operator를 재시작한 뒤 대상 Pod를 생성하거나 다시 만듭니다. 새 Pod의 어노테이션과 앱이 기록한 파일을 확인합니다.
 
 ```shell
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pod -l app=direct-logs -o yaml
+kubectl -n middleware exec deployment/direct-logs -c app -- tail -n 1 /var/log/app/app.log
 ```
 
-최종 Pod에는 `datakit/logs` Annotation과 `/var/log/app`에 해당하는 EmptyDir 및 마운트가 있어야 합니다. 규칙을 변경한 후에는 Pod를 다시 생성해야 적용됩니다.
+새 Pod에 `datakit/logs`와 `/var/log/app` 마운트가 있는지 확인합니다. 로그 화면에서 `source=logging-demo`로 검색해 파일의 `sample log`를 확인합니다.

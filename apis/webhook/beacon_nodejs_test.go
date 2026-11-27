@@ -33,7 +33,7 @@ func TestBeaconNodeJSAdmission(t *testing.T) {
 	}
 	pod := corev1.Pod{}
 	pod.Name, pod.Namespace = "test", "default"
-	pod.Labels = map[string]string{"admission.datakit/beacon-language": "nodejs", "app": "demo"}
+	pod.Labels = map[string]string{"app": "beacon-nodejs-demo"}
 	pod.Spec.Containers = []corev1.Container{{Name: "app", Image: "demo", Command: []string{"node"}, Args: []string{"app.cjs"}, Env: []corev1.EnvVar{{Name: "NODE_OPTIONS", Value: "--max-old-space-size=128"}}}}
 	patchPod := func(p *corev1.Pod) ([]byte, []byte) {
 		t.Helper()

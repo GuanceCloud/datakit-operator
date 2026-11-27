@@ -4,9 +4,16 @@ DataKit Operator는 Pod 생성 시 DDTrace 자동 계측 에이전트를 주입�
 
 ## 사용 방법 {#datakit-operator-inject-lib-usage}
 
-먼저 [DataKit Operator를 설치](datakit-operator.md#install)하고 애플리케이션 컨테이너에서 DataKit Trace 수신 주소에 접근할 수 있는지 확인하십시오.
+[DataKit Operator를 설치](datakit-operator.md#install)하고 DataKit에서 [DDTrace 수집기](../integrations/ddtrace.md)를 활성화합니다. 애플리케이션 Pod에서 DataKit의 HTTP 포트(기본값 `9529`)에 접근할 수 있어야 합니다.
 
-`admission_inject_v2.ddtraces`에 규칙을 추가하세요. 워크로드가 다른 에이전트에도 일치하면 [에이전트 선택](operator-ddtrace.md#check-annotation-config)을 참조하세요.
+### 주입 방식 선택 {#ddtrace-injection-modes}
+
+Operator YAML의 `admission_inject_v2.ddtraces`에서 대상을 선택합니다. `namespace_selectors`는 네임스페이스를, `label_selectors`는 Pod의 기존 레이블을 확인합니다. 하나 이상의 목록을 설정합니다. 설정한 각 목록에서 하나 이상 일치해야 합니다. 자세한 내용은 [선택 조건 문법](datakit-operator.md#selectors-injection)을 참조하세요.
+
+| 사용 방식 | Operator 규칙 | 워크로드 설정 |
+| --- | --- | --- |
+| [플랫폼에서 일괄 주입](operator-ddtrace.md#ddtrace-config) | `check_annotation: false`(필드 기본값)로 두고 `image`에 버전을 지정합니다. | 워크로드 YAML은 그대로 둡니다. Pod에 버전 어노테이션이 있어도 규칙의 이미지를 사용합니다. |
+| [워크로드별로 활성화](operator-ddtrace.md#check-annotation-config) | 같은 규칙에서 선택 조건을 유지하고 `check_annotation: true`로 설정합니다. | 대상 Deployment의 `spec.template.metadata.annotations`에 언어별 버전 어노테이션을 설정합니다. 기존 값은 그대로 사용할 수 있습니다. 선택 범위 밖의 Pod는 어노테이션을 추가해도 이 규칙과 일치하지 않습니다. |
 
 ### 지원 범위 및 이미지 {#ddtrace-lib-image-selection}
 
@@ -22,15 +29,13 @@ DataKit Operator는 Pod 생성 시 DDTrace 자동 계측 에이전트를 주입�
 
 이미지 버전은 애플리케이션 컨테이너의 언어 런타임과 호환되어야 합니다. 오프라인 환경에서는 이미지를 프라이빗 레지스트리에 동기화하고 규칙의 `image`에 전체 주소를 입력할 수 있습니다.
 
-PHP 규칙에는 `php_loader_flavor`도 구성해야 합니다. glibc 이미지는 `linux-gnu`, Alpine 등의 musl 이미지는 `linux-musl`을 사용합니다. Operator는 애플리케이션 이미지의 libc를 자동으로 감지하지 않습니다. 구성하지 않았거나 잘못 구성하면 `linux-gnu`로 대체합니다.
-
-PHP init Container는 해당 libc의 loader 구성을 복사합니다. 애플리케이션 프로세스가 시작되면 Datadog loader가 PHP 버전, ABI 및 ZTS/NTS 모드에 따라 호환되는 `.so` 파일을 로드합니다. Operator 자체는 libc 유형만 선택하며 PHP 런타임은 검사하지 않습니다.
+PHP 앱 이미지가 glibc를 사용하면 `php_loader_flavor`를 `linux-gnu`로, Alpine처럼 musl을 사용하면 `linux-musl`로 설정합니다. Operator는 libc를 감지하지 않으며 값이 없거나 잘못되면 `linux-gnu`를 사용합니다.
 
 ### 구성 규칙 {#ddtrace-config}
 
-다음 구성에는 Java, Python, PHP 및 Node.js 규칙이 포함되어 있습니다. 기존 `jsonconfig`를 편집할 때는 `admission_inject_v2.ddtraces` 전체를 이 `ddtraces` 배열로 대체하고 다른 설정은 유지하십시오.
+Operator의 `admission_inject_v2.ddtraces`에 기존 순서를 유지하며 규칙을 추가합니다. 아래 Java 규칙은 `default`에서 기존 레이블이 `app=java-demo`인 Pod를 선택합니다.
 
-모든 규칙은 `"namespace_selectors": ["*"]`를 사용하지만 해당 언어 Label이 있는 Pod만 일치합니다. 따라서 Label이 없는 Pod에 자동으로 주입하지 않으면서 여러 Namespace에서 사용할 수 있습니다. 예시의 Python 이미지는 Python 3.9~3.14, PHP는 `linux-gnu`, Node.js 이미지는 Node.js 18~25용입니다. 다른 런타임에서는 앞의 표에 따라 이미지 또는 `php_loader_flavor`를 변경하십시오.
+배포 템플릿의 `ddtraces` 기본값은 `[]`입니다. 기본 설정에서는 규칙을 먼저 추가해야 하며, Pod 어노테이션만으로는 DDTrace가 활성화되지 않습니다.
 
 ```json
 {
@@ -39,8 +44,8 @@ PHP init Container는 해당 libc의 loader 구성을 복사합니다. 애플리
             {
                 "name": "ddtrace-java",
                 "language": "java",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/ddtrace-language=java"],
+                "namespace_selectors": ["^default$"],
+                "label_selectors": ["app=java-demo"],
                 "check_annotation": false,
                 "image": "{{.DDTraceJavaImage}}",
                 "envs": {
@@ -64,104 +69,13 @@ PHP init Container는 해당 libc의 loader 구성을 복사합니다. 애플리
                         "memory": "512Mi"
                     }
                 }
-            },
-            {
-                "name": "ddtrace-python",
-                "language": "python",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/ddtrace-language=python"],
-                "check_annotation": false,
-                "image": "{{.DDTracePythonImage}}",
-                "envs": {
-                    "DD_AGENT_HOST": "datakit-service.datakit.svc.cluster.local",
-                    "DD_TRACE_AGENT_PORT": "9529",
-                    "DD_SERVICE": "{fieldRef:metadata.labels['app']}",
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "DD_TAGS": "pod_name:$(POD_NAME),pod_namespace:$(POD_NAMESPACE),host:$(NODE_NAME)"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
-            },
-            {
-                "name": "ddtrace-php",
-                "language": "php",
-                "php_loader_flavor": "linux-gnu",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/ddtrace-language=php"],
-                "check_annotation": false,
-                "image": "{{.DDTracePHPImage}}",
-                "envs": {
-                    "DD_AGENT_HOST": "datakit-service.datakit.svc.cluster.local",
-                    "DD_TRACE_AGENT_PORT": "9529",
-                    "DD_SERVICE": "{fieldRef:metadata.labels['app']}",
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "DD_TAGS": "pod_name:$(POD_NAME),pod_namespace:$(POD_NAMESPACE),host:$(NODE_NAME)"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
-            },
-            {
-                "name": "ddtrace-nodejs",
-                "language": "nodejs",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/ddtrace-language=nodejs"],
-                "check_annotation": false,
-                "image": "{{.DDTraceNodeJSImage}}",
-                "envs": {
-                    "DD_AGENT_HOST": "datakit-service.datakit.svc.cluster.local",
-                    "DD_TRACE_AGENT_PORT": "9529",
-                    "DD_SERVICE": "{fieldRef:metadata.labels['app']}",
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "DD_TAGS": "pod_name:$(POD_NAME),pod_namespace:$(POD_NAMESPACE),host:$(NODE_NAME)"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
             }
         ]
     }
 }
 ```
 
-Pod에는 해당 언어 Label을 하나만 설정하십시오. 예:
-
-```yaml
-metadata:
-  labels:
-    app: payment-service
-    admission.datakit/ddtrace-language: python
-```
-
-주요 필드는 다음과 같습니다.
+다른 언어에는 규칙을 복사하여 `name`, `language`, 선택 조건, `image`를 변경합니다. [이미지 표](operator-ddtrace.md#ddtrace-lib-image-selection)에서 런타임에 맞는 이미지를 선택하고 Java 전용 변수인 `DD_JMXFETCH_STATSD_HOST`와 `DD_JMXFETCH_STATSD_PORT`는 삭제합니다. PHP는 libc에 맞게 `php_loader_flavor`도 설정합니다.
 
 | 필드 | 설명 |
 | --- | --- |
@@ -175,8 +89,6 @@ metadata:
 | `resources` | init Container 리소스 구성. 없거나 잘못된 경우 기본값을 사용합니다. |
 | `php_loader_flavor` | PHP에서만 사용. `linux-gnu` 또는 `linux-musl`을 선택할 수 있습니다. |
 
-Selector, Annotation, 기본 리소스 및 환경 변수 참조의 공통 규칙은 [DataKit Operator 주입 규칙](datakit-operator.md#datakit-operator-inject)을 참조하십시오. 하나의 Pod가 여러 규칙에 일치하지 않도록 언어별 규칙에 상호 배타적인 Label을 사용하십시오.
-
 ## 주입 방식 {#ddtrace-injection}
 
 | 언어 | Operator가 애플리케이션 컨테이너에 적용하는 변경 |
@@ -186,15 +98,13 @@ Selector, Annotation, 기본 리소스 및 환경 변수 참조의 공통 규칙
 | PHP | `/datadog-lib`를 마운트하고 `DD_LOADER_PACKAGE_PATH` 및 `PHP_INI_SCAN_DIR`를 구성하여 `dd_library_loader.ini` 로드 |
 | Node.js | `/datadog-lib`를 마운트하고 `NODE_OPTIONS`에 `--require=/datadog-lib/node_modules/dd-trace/init` 추가 |
 
-Operator는 기존 문자열 시작 옵션을 유지합니다. `JAVA_TOOL_OPTIONS`, `PYTHONPATH`, `PHP_INI_SCAN_DIR`, `NODE_OPTIONS` 중 하나가 `valueFrom`을 사용하면 DDTrace 주입을 건너뛰고 이유를 기록합니다.
-
-다른 webhook이 DDTrace Java의 `-javaagent` 옵션을 제거하면 Operator가 다시 호출될 때 이 옵션을 복원할 수 있습니다. init Container 이미지가 선택된 Java 규칙과 일치하고 init Container와 애플리케이션 컨테이너가 같은 DDTrace EmptyDir 볼륨을 `/datadog-lib`에 마운트해야 합니다. Operator는 기존 JVM 옵션을 유지합니다. 애플리케이션 컨테이너 중 하나라도 다른 트레이싱 에이전트를 사용하도록 설정되어 있으면 Pod 전체에서 복원을 건너뜁니다. 특정 컨테이너만 `valueFrom`에서 JVM 옵션을 가져오면 해당 컨테이너만 건너뜁니다.
+Operator는 기존 시작 옵션을 유지합니다. 시작 옵션 충돌로 주입을 건너뛰면 Operator 로그를 확인하세요.
 
 규칙의 일반 환경 변수는 애플리케이션 컨테이너에 있는 동일한 이름의 변수를 덮어쓰지 않습니다. `DD_TAGS`는 예외입니다. 양쪽 값이 모두 일반 문자열이면 Operator가 태그를 병합합니다.
 
 ## Annotation 및 버전 {#check-annotation-config}
 
-개별 Pod에서 DDTrace를 비활성화하려면 `admission.datakit/ddtrace.enabled: "false"`를 설정합니다. 이 설정은 `check_annotation`과 관계없이 항상 적용됩니다.
+한 워크로드에서 DDTrace 주입을 끄려면 Pod 템플릿에 `admission.datakit/ddtrace.enabled: "false"`를 설정합니다. 이 스위치가 `"true"`여도 규칙의 선택 조건과 버전 어노테이션 요건을 충족해야 합니다. 모든 트레이싱 프로브를 끄려면 `admission.datakit/tracing.enabled: "false"`를 설정합니다.
 
 규칙에서 `check_annotation: true`를 설정하면 Pod에 해당 언어의 버전 Annotation도 있어야 합니다.
 
@@ -205,21 +115,34 @@ Operator는 기존 문자열 시작 옵션을 유지합니다. `JAVA_TOOL_OPTION
 | PHP | `admission.datakit/php-lib.version` |
 | Node.js | `admission.datakit/nodejs-lib.version` |
 
-버전 값은 규칙 `image`의 태그만 대체하며 이미지 레지스트리나 이름은 변경하지 않습니다. 따라서 동일한 이미지의 버전을 전환할 때만 사용할 수 있습니다.
+버전 값이 비어 있지 않으면 `image`의 태그만 바뀌며 레지스트리와 이미지 이름은 유지됩니다.
 
-우선순위, 상호 배타 및 스위치는 [주입 규칙](datakit-operator.md#datakit-operator-inject)을 참조하세요.
+예를 들어 `default`에서 `app=java-demo`가 있는 Java 워크로드를 개별 활성화하려면 위 규칙의 `check_annotation`을 `true`로 바꾸고 대상 Deployment의 Pod 템플릿에 버전을 지정합니다.
 
-DDTrace 워크로드에는 `admission.datakit/beacon.enabled: "false"`와 `admission.datakit/otel.enabled: "false"`를 설정해 우선순위가 더 높은 규칙이 먼저 선택되는 것을 방지하세요.
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/java-lib.version: "v1.60.4-ext"
+```
+
+### Beacon 및 OTel과의 관계 {#ddtrace-probe-selection}
+
+한 Pod에는 트레이싱 프로브를 최대 하나만 주입하며, Beacon → OTel → DDTrace 순서로 확인합니다. 조건을 충족하는 규칙이 없을 때만 다음 프로브를 확인합니다. Beacon이나 OTel 대상이기도 한 앱에 DDTrace를 사용하려면 해당 앱을 선택하는 모든 상위 규칙의 범위를 좁힙니다. 또는 필요에 따라 Pod 템플릿에 `admission.datakit/beacon.enabled: "false"`와 `admission.datakit/otel.enabled: "false"`를 설정합니다.
+
+같은 프로브에 규칙이 여러 개면 Pod가 선택 조건과 어노테이션 요건을 모두 충족하는 첫 번째 규칙을 설정 순서대로 적용합니다.
 
 ## Deployment 예시 {#anno-demo}
 
-다음 Deployment는 앞의 Java 규칙과 일치합니다.
+이 Deployment는 앞의 Java 규칙과 일치합니다. 적용하기 전에 `example/java-demo:1.0.0`를 사용할 Java 애플리케이션 이미지로 바꾸세요.
 
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: java-demo
+  namespace: default
 spec:
   replicas: 1
   selector:
@@ -229,36 +152,32 @@ spec:
     metadata:
       labels:
         app: java-demo
-        admission.datakit/ddtrace-language: java
-      annotations:
-        admission.datakit/beacon.enabled: "false"
-        admission.datakit/otel.enabled: "false"
-        admission.datakit/ddtrace.enabled: "true"
     spec:
       containers:
         - name: app
           image: example/java-demo:1.0.0
 ```
 
-DDTrace를 명시적으로 비활성화하려면 Annotation을 다음과 같이 변경합니다.
+이 워크로드에서 DDTrace 주입을 비활성화하려면 Pod 템플릿에 다음 어노테이션을 추가하세요.
 
 ```yaml
-admission.datakit/ddtrace.enabled: "false"
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/ddtrace.enabled: "false"
 ```
 
 ## 검증 및 문제 해결 {#ddtrace-verify}
 
-Pod를 다시 생성한 후 최종 Pod를 확인합니다.
+ConfigMap을 직접 수정했다면 먼저 Operator를 재시작합니다. 애플리케이션 Pod를 다시 생성한 후 각 Pod의 init 컨테이너를 확인합니다.
 
 ```shell
-kubectl get pod <pod-name> -o jsonpath='{.spec.initContainers[*].name}'
-kubectl get pod <pod-name> -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n default get pods -l app=java-demo \
+  -o custom-columns='POD:.metadata.name,INIT:.spec.initContainers[*].name'
 ```
 
-`datakit-lib-init`, `datakit-auto-instrument` 볼륨, 해당 언어의 마운트 및 시작 환경이 있어야 합니다. 그런 다음 실제 요청을 한 번 보내고 DataKit monitor 또는 <<<custom_key.brand_name>>> 페이지에서 Trace 데이터를 확인합니다.
-
-일반적인 문제는 다음과 같습니다.
+`INIT` 열에 `datakit-lib-init`이 있으면 에이전트가 주입된 것입니다. 애플리케이션에 요청을 보낸 후 APM의 트레이스 목록에서 서비스 이름 `java-demo`로 필터링합니다.
 
 주입되지 않거나 init 컨테이너에 실패하면 [공통 문제 해결](datakit-operator.md#debug)을 참조하세요.
 

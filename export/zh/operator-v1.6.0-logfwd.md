@@ -1,8 +1,8 @@
-# v1.6.0 及以前的 logfwd 用法
+# v1.6.x 及以前的 logfwd 用法
 
-本页仅用于维护旧部署。DataKit Operator v1.7.0 及以后版本请使用 [当前 logfwd 注入方式](operator-logfwd.md)，不要继续新增 Annotation 静态配置。
+本页面向仍用旧版 `instances` Annotation 的部署。维护当前版本时请参见 [logfwd 接入](operator-logfwd.md)。
 
-旧版本通过 `admission.datakit/logfwd.instances` Annotation 同时启用 Sidecar 并提供采集任务。Annotation 必须添加到 Deployment 的 `.spec.template.metadata.annotations`，值是 JSON 数组字符串：
+先开启 DataKit 的 `logfwdserver`，确认 Pod 能访问 `datakit_addr` 的 `9533` 端口。业务方在 Deployment 的 `spec.template.metadata.annotations` 中设置 `admission.datakit/logfwd.instances`，用同一个 Annotation 启用 Sidecar 并传入采集任务。其值为以下 JSON 数组字符串。
 
 ```json
 [
@@ -73,4 +73,4 @@ spec:
 kubectl get pod -l app=logging-demo -o jsonpath='{.items[0].spec.containers[*].name}'
 ```
 
-结果应包含 `datakit-logfwd`。旧版 Operator、YAML 和 logfwd 镜像需要配套使用；升级时应同时迁移到当前 CRD 配置方式。
+容器列表中应有 `datakit-logfwd`。到日志页面按 `source=app` 查询示例写入的记录。修改 Annotation 后，重建 Pod 使配置生效。

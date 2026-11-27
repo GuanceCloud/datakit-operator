@@ -46,8 +46,8 @@ configmap:
                     "namespace_selectors": [
                         "^default$"
                     ],
-                    "label_selectors": ["admission.datakit/beacon-language=java"],
-                    "check_annotation": false,
+                    "label_selectors": [],
+                    "check_annotation": true,
                     "image": "ghcr.io/beacon-observability/beacon-java:1.3.4@sha256:6d6316a2aae05cd926335bb3819a813ed0cae7d12faaf6497c2adf040a67b888",
                     "image_pull_policy": "IfNotPresent",
                     "envs": {
@@ -70,9 +70,9 @@ configmap:
             "ddtraces": [],
             "logfwds": [
                 {
-                    "namespace_selectors": ["default"],
+                    "namespace_selectors": ["^default$"],
                     "label_selectors":     [],
-                    "image": "(@BRAND_REPO_DATAKIT)/logfwd:1.93.0",
+                    "image": "(@BRAND_REPO_DATAKIT)/logfwd:2.20.0",
                     "image_pull_policy": "Always",
                     "envs": {
                         "LOGFWD_DATAKIT_HOST":              "{fieldRef:status.hostIP}",
@@ -99,7 +99,7 @@ configmap:
             ],
             "flameshots": [
                 {
-                    "namespace_selectors": ["default"],
+                    "namespace_selectors": ["^default$"],
                     "label_selectors":     [],
                     "image": "(@BRAND_REPO_DATAKIT)/flameshot:0.2.4",
                     "image_pull_policy": "Always",

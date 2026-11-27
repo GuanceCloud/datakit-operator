@@ -1,10 +1,10 @@
 # Injecting OpenTelemetry with DataKit Operator
 
-Starting with [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0), DataKit Operator supports injecting OpenTelemetry automatic instrumentation into Java, Python, and Node.js applications. This feature uses the official OpenTelemetry automatic instrumentation images and follows their approach for copying instrumentation and configuring the startup environment.
+Starting with [:octicons-tag-24: v1.9.0](operator-changelog.md#cl-1.9.0), DataKit Operator uses the official OpenTelemetry images to instrument Java, Python, and Node.js applications.
 
-Add rules to `admission_inject_v2.otels`. If the workload also matches Beacon, see [agent selection](operator-otel.md#otel-ddtrace-conflict).
+## Before You Start {#otel-prerequisites}
 
-## Before You Begin {#otel-prerequisites}
+[Install DataKit Operator](datakit-operator.md#install) and check that application Pods can reach the DataKit endpoints below.
 
 ### Enable the DataKit OpenTelemetry Input {#enable-datakit-otel}
 
@@ -25,23 +25,30 @@ Log:    http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs
 
 The example rules on this page enable only Traces. To collect Metrics or Logs, change the corresponding `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` from `none` to `otlp`; no new DataKit address is required. The application and automatic instrumentation must also be able to produce the corresponding signals.
 
-### Confirm Language Support {#otel-language-support}
+## Choose an injection mode {#otel-injection-modes}
 
-| Language | Supported range | Default image |
+Set the selectors in `admission_inject_v2.otels` in the Operator YAML. `namespace_selectors` matches the namespace and `label_selectors` matches existing Pod labels. Configure at least one list. The Pod must match an entry in each configured list. See [selector syntax](datakit-operator.md#selectors-injection).
+
+| Scenario | Operator rule | Application workload |
 | --- | --- | --- |
-| Java | JVM supported by the OpenTelemetry Java Agent | `{{.OTelJavaImage}}` |
+| [Centrally managed injection](operator-otel.md#otel-config) | Use `check_annotation: false` (the field default) and set the version in `image`. | Leave the workload YAML unchanged. The rule’s image is used even if the Pod has a version annotation. |
+| [Opt in per workload](operator-otel.md#otel-annotations) | Keep the selectors and set `check_annotation: true` on the same rule. | Add or retain the language-specific version annotation under `spec.template.metadata.annotations` on the target Deployment. Pods outside the selector scope cannot match this rule even with the annotation. |
+
+## Supported Runtimes and Images {#otel-language-support}
+
+These examples use the injection images below. Other versions are listed on GHCR. [Java](https://github.com/open-telemetry/opentelemetry-operator/pkgs/container/opentelemetry-operator%2Fautoinstrumentation-java){:target="_blank"} · [Node.js](https://github.com/open-telemetry/opentelemetry-operator/pkgs/container/opentelemetry-operator%2Fautoinstrumentation-nodejs){:target="_blank"} · [Python](https://github.com/open-telemetry/opentelemetry-operator/pkgs/container/opentelemetry-operator%2Fautoinstrumentation-python){:target="_blank"}
+
+| Language | Application runtime | Injection image |
+| --- | --- | --- |
+| Java | [Java 8 or later](https://opentelemetry.io/docs/zero-code/java/agent/){:target="_blank"} | `{{.OTelJavaImage}}` |
 | Python | Python 3.10 to 3.14; glibc Linux only | `{{.OTelPythonImage}}` |
-| Node.js | Node.js 20.6 and later; supports glibc and Alpine/musl | `{{.OTelNodeJSImage}}` |
+| Node.js | Node.js 22.15.0 or later, CommonJS; glibc or Alpine/musl | `{{.OTelNodeJSImage}}` |
 
-Python 2, Python 3.9 and earlier, and Alpine/musl Python images are unsupported. Node.js currently supports conventional CommonJS applications, but not ESM, bundlers, or custom loaders. The official OpenTelemetry Operator does not yet formally support PHP automatic injection. Although an official PHP automatic-instrumentation image is available, the Operator does not yet provide the corresponding Instrumentation configuration or a standard injection flow, so DataKit Operator does not currently support OTel injection for PHP.
+Node.js support excludes ESM, bundlers, and custom loaders. The Operator does not detect runtimes. Select Pods that meet the requirements for each language.
 
-The Operator does not detect these conditions automatically. Use mutually exclusive Namespace or Label Selectors so that only compatible Pods match each rule.
+## Configure Injection Rules {#otel-config}
 
-## Operator Configuration {#otel-config}
-
-`otels` is at the same level as `beacons` and `ddtraces`, and its default value in the distributed templates is `[]`. The following configuration contains Java, Python, and Node.js rules. When editing an existing `jsonconfig`, replace the entire `otels` array at `admission_inject_v2.otels` and retain the other settings under `admission_inject_v2`.
-
-Every rule uses `"namespace_selectors": ["*"]`, but only Pods with the corresponding language label match. The rules can therefore be used across Namespaces without injecting unlabelled Pods automatically. All three rules export only Traces by default.
+Add a rule to `admission_inject_v2.otels` in the Operator, keeping existing rules in order. The default is `[]`. This Java rule exports traces for Pods in `production` that already have `app=order-service`.
 
 ```json
 {
@@ -50,74 +57,10 @@ Every rule uses `"namespace_selectors": ["*"]`, but only Pods with the correspon
             {
                 "name": "otel-java",
                 "language": "java",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/otel-language=java"],
+                "namespace_selectors": ["^production$"],
+                "label_selectors": ["app=order-service"],
                 "check_annotation": false,
                 "image": "{{.OTelJavaImage}}",
-                "envs": {
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
-                    "OTEL_TRACES_EXPORTER": "otlp",
-                    "OTEL_LOGS_EXPORTER": "none",
-                    "OTEL_METRICS_EXPORTER": "none",
-                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
-            },
-            {
-                "name": "otel-python",
-                "language": "python",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/otel-language=python"],
-                "check_annotation": false,
-                "image": "{{.OTelPythonImage}}",
-                "envs": {
-                    "POD_NAME": "{fieldRef:metadata.name}",
-                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-                    "NODE_NAME": "{fieldRef:spec.nodeName}",
-                    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
-                    "OTEL_TRACES_EXPORTER": "otlp",
-                    "OTEL_LOGS_EXPORTER": "none",
-                    "OTEL_METRICS_EXPORTER": "none",
-                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
-                },
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "64Mi"
-                    },
-                    "limits": {
-                        "cpu": "500m",
-                        "memory": "512Mi"
-                    }
-                }
-            },
-            {
-                "name": "otel-nodejs",
-                "language": "nodejs",
-                "namespace_selectors": ["*"],
-                "label_selectors": ["admission.datakit/otel-language=nodejs"],
-                "check_annotation": false,
-                "image": "{{.OTelNodeJSImage}}",
                 "envs": {
                     "POD_NAME": "{fieldRef:metadata.name}",
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
@@ -148,9 +91,9 @@ Every rule uses `"namespace_selectors": ["*"]`, but only Pods with the correspon
 }
 ```
 
-Environment variables preserve configuration order. In every rule, `POD_NAME`, `POD_NAMESPACE`, and `NODE_NAME` must appear before `OTEL_RESOURCE_ATTRIBUTES`, which references them.
+For Python or Node.js, copy the rule, update `name` and the selectors, set `language` to `python` or `nodejs`, and choose the corresponding `image` from the [image table](operator-otel.md#otel-language-support). All three use the same exporter settings. Keep variables referenced by `OTEL_RESOURCE_ATTRIBUTES` before it.
 
-Common fields:
+### Rule Fields {#otel-rule-fields}
 
 | Field | Description |
 | --- | --- |
@@ -164,39 +107,11 @@ Common fields:
 | `envs` | Environment variables injected into all regular application containers |
 | `resources` | Resource configuration for the init Container; defaults are used when missing or invalid |
 
-The three rules use the following language labels and images:
+For each probe, the Operator uses the first rule in configuration order whose selectors and annotation requirements the Pod meets.
 
-| Language | Label | Image |
-| --- | --- | --- |
-| Java | `admission.datakit/otel-language=java` | `{{.OTelJavaImage}}` |
-| Python | `admission.datakit/otel-language=python` | `{{.OTelPythonImage}}` |
-| Node.js | `admission.datakit/otel-language=nodejs` | `{{.OTelNodeJSImage}}` |
+## Control Injection with Annotations {#otel-annotations}
 
-Set the appropriate OTel language label on the Pod. If the Pod also matches a Beacon rule, set `admission.datakit/beacon.enabled: "false"` explicitly. See the complete Deployment example below.
-
-For the general rules governing selectors and Annotations, see [DataKit Operator injection rules](datakit-operator.md#datakit-operator-inject). If a Pod matches multiple OTel rules, the Operator uses only the first rule that satisfies the Annotation conditions. It does not fall back if that rule has an invalid language or image configuration.
-
-## Injection by Language {#otel-injection}
-
-All languages add:
-
-- The `datakit-otel-lib-init` init Container.
-- The `datakit-otel-auto-instrument` EmptyDir volume.
-- The `OTEL_*` and other environment variables configured in the rule.
-
-The instrumentation loading method differs by language:
-
-| Language | init Container copy method | Mount and startup environment |
-| --- | --- | --- |
-| Java | Copies `/javaagent.jar` from the image to the shared volume | Mounts `/otel-auto-instrumentation-java` and appends to `JAVA_TOOL_OPTIONS` the value `-javaagent:/otel-auto-instrumentation-java/javaagent.jar` |
-| Python | Copies `/autoinstrumentation/` from the image to the shared volume | Mounts `/otel-auto-instrumentation-python`, adds the automatic initialization and instrumentation directories to the beginning and end of `PYTHONPATH`, and loads through `sitecustomize.py` |
-| Node.js | Copies `/autoinstrumentation/` from the image to the shared volume | Mounts `/otel-auto-instrumentation-nodejs` and appends to `NODE_OPTIONS` the value `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` |
-
-The Operator preserves existing literal startup options. It skips OTel injection and logs the reason if startup variables use `valueFrom`, contain duplicate entries, or conflict with an existing agent.
-
-## Annotations and Versions {#otel-annotations}
-
-`admission.datakit/otel.enabled: "false"` disables OTel for an individual Pod. This switch always applies, regardless of `check_annotation`.
+To disable OTel for one workload, set `admission.datakit/otel.enabled: "false"` on its Pod template. With `"true"`, the Pod must still meet the rule’s selector and version annotation requirements. To disable all tracing probes, set `admission.datakit/tracing.enabled: "false"`.
 
 When a rule sets `check_annotation: true`, the Pod must also provide the version Annotation for the corresponding language:
 
@@ -208,34 +123,31 @@ When a rule sets `check_annotation: true`, the Pod must also provide the version
 
 The version value replaces only the tag in the rule's `image`; it does not change the image registry or name. When the platform manages versions centrally, keeping `check_annotation: false` is recommended.
 
-## Relationship with Beacon and DDTrace {#otel-ddtrace-conflict}
-
-See [Injection rules](datakit-operator.md#datakit-operator-inject) for agent priority, mutual exclusion, and switches.
-
-Disable Beacon and DDTrace explicitly for OTel workloads.
+To let Java workloads with `app=order-service` in `production` opt in and choose a version, change `check_annotation` to `true` in the example rule and set the tag in the Deployment’s Pod template.
 
 ```yaml
-admission.datakit/beacon.enabled: "false"
-admission.datakit/ddtrace.enabled: "false"
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/otel-java-lib.version: "2.34.0-1"
 ```
 
-To keep existing OpenTelemetry instrumentation, retain its `otels` rules.
+### Relationship with Beacon and DDTrace {#otel-ddtrace-conflict}
 
-## `runAsNonRoot` Safeguard {#otel-run-as-non-root}
+Each Pod receives at most one tracing probe. The Operator checks Beacon → OTel → DDTrace, moving to the next probe only if the current one has no eligible rule. If the target Pods also qualify for Beacon, narrow the Beacon rule or disable it on their Pod template as shown below. When OTel is selected, DDTrace is skipped automatically.
 
-The default user in official OpenTelemetry automatic instrumentation images may be incompatible with the application Pod's security policy. The Operator applies the SecurityContext of the first application container to the OTel init Container.
-
-If the effective configuration of the init Container is `runAsNonRoot: true` but does not explicitly set a nonzero `runAsUser`, Kubernetes may refuse to start it because it cannot confirm that the image runs as a non-root user. To prevent injection from leaving the application Pod stuck during initialization, the Operator skips the entire OTel injection and logs a warning containing the following reason:
-
-```text
-reason=run_as_non_root_without_run_as_user
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/beacon.enabled: "false"
 ```
-
-To enable OTel in such a Pod, explicitly configure a nonzero `runAsUser` compatible with the OTel image on the first application container or the Pod. When `runAsNonRoot: true`, the Operator conservatively skips injection without an explicit `runAsUser`, even if a private image actually runs as a non-root user.
 
 ## Deployment Example {#otel-example}
 
-The following Java Deployment matches the preceding configuration:
+This Deployment matches the Java rule above. Replace `example/order-service:1.0.0` with your Java application image before applying it.
 
 ```yaml
 apiVersion: apps/v1
@@ -252,11 +164,6 @@ spec:
     metadata:
       labels:
         app: order-service
-        admission.datakit/otel-language: java
-      annotations:
-        admission.datakit/beacon.enabled: "false"
-        admission.datakit/otel.enabled: "true"
-        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app
@@ -266,29 +173,38 @@ spec:
               containerPort: 8080
 ```
 
-Change the label value to `python` or `nodejs` to match the corresponding language rule. The application image must meet the support requirements described above.
+## Verify Injection and Traces {#otel-verify}
 
-## Verification and Troubleshooting {#otel-verify}
-
-After creating the Pod, inspect the injection result:
+If you edited the ConfigMap directly, restart the Operator first. Recreate the application Pods, then list the init containers for each new Pod.
 
 ```shell
-kubectl -n production get pod -l app=order-service -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n production get pods -l app=order-service \
+  -o custom-columns='POD:.metadata.name,INIT:.spec.initContainers[*].name'
 ```
 
-The resulting Pod should contain `datakit-otel-lib-init`, `datakit-otel-auto-instrument`, the mounts and startup environment for the corresponding language, and the `OTEL_*` environment variables. Then send an actual request to the application and query the page with:
-
-```text
-service:order-service
-source:opentelemetry
-```
-
-Common issues:
+Look for `datakit-otel-lib-init` in the `INIT` column to confirm injection. Send a request to the application, then filter the trace list in APM by the service name `order-service`.
 
 For missing injection or init container failures, see [General troubleshooting](datakit-operator.md#debug).
 
 - Injection succeeded but no data appears: confirm that the `opentelemetry` input is enabled in DataKit, the OTLP address is reachable, the application framework is supported by automatic instrumentation, and an actual request has been sent.
 - Rollback is required: remove or disable the OTel rule, then recreate Pods that were already injected.
+
+### `runAsNonRoot` Safeguard {#otel-run-as-non-root}
+
+If the Operator logs `reason=run_as_non_root_without_run_as_user`, set `runAsUser` on the Pod or its first application container to a nonzero UID compatible with the OTel image. Then recreate the Pod.
+
+## FAQ {#otel-faq}
+
+### What changes in each application container? {#otel-injection}
+
+When a Pod is created, the Operator adds the `datakit-otel-lib-init` init container and the `datakit-otel-auto-instrument` EmptyDir. The init container copies the agent. Application containers mount the volume, receive the rule’s `envs`, and load the agent at startup.
+
+| Language | init Container copy method | Mount and startup environment |
+| --- | --- | --- |
+| Java | Copies `/javaagent.jar` from the image to the shared volume | Mounts `/otel-auto-instrumentation-java` and appends to `JAVA_TOOL_OPTIONS` the value `-javaagent:/otel-auto-instrumentation-java/javaagent.jar` |
+| Python | Copies `/autoinstrumentation/` from the image to the shared volume | Mounts `/otel-auto-instrumentation-python`, adds the automatic initialization and instrumentation directories to the beginning and end of `PYTHONPATH`, and loads through `sitecustomize.py` |
+| Node.js | Copies `/autoinstrumentation/` from the image to the shared volume | Mounts `/otel-auto-instrumentation-nodejs` and appends to `NODE_OPTIONS` the value `--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js` |
+
+If conflicting startup options prevent injection, check the Operator log for the reason.
 
 :material-bullhorn-outline: DDTrace is a tracing project initiated and open-sourced by Datadog. Copyright belongs to Datadog and other contributors. <<<custom_key.brand_name>>> supports DDTrace data ingestion. Use of DDTrace is subject to the applicable project's open-source license.

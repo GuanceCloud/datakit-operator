@@ -44,6 +44,8 @@ type Config struct {
 	FromBeginning              bool              `json:"from_beginning,omitempty"`
 	FromBeginningThresholdSize int64             `json:"from_beginning_threshold_size,omitempty"`
 	Tags                       map[string]string `json:"tags,omitempty"`
+	// Omit a nil slice and preserve an explicit empty array.
+	OutputCategories []string `json:"output_categories,omitzero"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

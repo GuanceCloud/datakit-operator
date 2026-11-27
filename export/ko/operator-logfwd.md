@@ -1,8 +1,8 @@
 # DataKit Operator logfwd 주입
 
-logfwd는 컨테이너 표준 출력에 기록되지 않는 파일 로그를 수집합니다. DataKit Operator는 대상 Pod에 `datakit-logfwd` 사이드카를 주입하고 애플리케이션 컨테이너의 로그 디렉터리를 사이드카와 공유합니다. 사이드카는 로그를 DataKit `logfwdserver`로 전송합니다.
+logfwd는 사이드카로 앱의 파일 로그를 전달합니다. Operator가 주입한 `datakit-logfwd`가 공유 디렉터리를 읽어 DataKit의 `logfwdserver`로 보냅니다. 노드의 DataKit으로 직접 수집하려면 [로그 설정 주입](operator-logging.md)을 참조하세요.
 
-v1.7.0부터 `ClusterLoggingConfig` CRD를 사용하여 수집 구성을 중앙에서 관리하는 방식을 권장합니다. 사이드카는 기본적으로 60초마다 Operator에서 최신 구성을 가져오므로 수집 규칙을 업데이트할 때 애플리케이션 Pod를 다시 생성할 필요가 없습니다.
+Operator 규칙으로 사이드카를 주입할 Pod를 선택하고 `ClusterLoggingConfig`로 수집할 파일을 지정합니다. 아래 동적 설정 예시는 Operator v1.7.2 이상에서 사용할 수 있습니다.
 
 ```mermaid
 sequenceDiagram
@@ -21,16 +21,15 @@ sequenceDiagram
 
 ## 사전 요구 사항 {#prerequisites}
 
-- DataKit에서 `logfwdserver`를 활성화해야 합니다. 기본 수신 포트는 `9533`입니다.
+- [DataKit Operator를 설치](datakit-operator.md#install)하고 DataKit에서 `logfwdserver`를 활성화합니다.
 - DataKit Service에서 `9533` 포트를 노출하고 애플리케이션 Pod에서 DataKit에 접근할 수 있어야 합니다.
 - 동적 구성을 사용할 때는 클러스터에 `logging.datakits.io/v1alpha1 ClusterLoggingConfig` CRD가 설치되어 있고 Operator ServiceAccount에 `get`, `list`, `watch` 권한이 있어야 합니다.
-- logfwd 사이드카에서 애플리케이션 로그 디렉터리에 접근할 수 있어야 합니다. 이 디렉터리는 공유 EmptyDir를 사용하거나 Operator가 `log_volume_paths`에 따라 생성하여 마운트해야 합니다.
 
-레거시 사용법은 [v1.6.0 이하 버전의 logfwd 주입](operator-v1.6.0-logfwd.md)을 참조하십시오.
+이전 배포는 [v1.6.x 이하의 logfwd 사용법](operator-v1.6.0-logfwd.md)을 참조하세요.
 
 ## Operator 구성 {#datakit-operator-inject-logfwd-instructions}
 
-`admission_inject_v2.logfwds`에 규칙을 추가합니다.
+Operator의 `admission_inject_v2.logfwds`에 규칙을 설정합니다. 기본 규칙은 `default` 네임스페이스를 선택합니다. 그중 일부 앱에만 주입하려면 기본 규칙에 레이블 조건을 추가합니다. 아래 예시는 `middleware`에서 기존 레이블이 `app=logging`인 Pod를 선택하고 `/var/log/app`을 공유합니다. 앱에 맞게 규칙의 네임스페이스, 레이블, 로그 디렉터리를 바꾸세요.
 
 ```json
 {
@@ -43,7 +42,7 @@ sequenceDiagram
                 "check_annotation": false,
                 "image": "{{.LogfwdImage}}",
                 "envs": {
-                    "LOGFWD_DATAKIT_HOST": "{fieldRef:status.hostIP}",
+                    "LOGFWD_DATAKIT_HOST": "datakit-service.datakit.svc",
                     "LOGFWD_DATAKIT_PORT": "9533",
                     "LOGFWD_DATAKIT_OPERATOR_ENDPOINT": "datakit-operator.datakit.svc:443",
                     "LOGFWD_GLOBAL_SERVICE": "{fieldRef:metadata.labels['app']}",
@@ -52,24 +51,12 @@ sequenceDiagram
                     "LOGFWD_POD_IP": "{fieldRef:status.podIP}"
                 },
                 "log_configs": "",
-                "log_volume_paths": ["/var/log/app"],
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "128Mi"
-                    },
-                    "limits": {
-                        "cpu": "200m",
-                        "memory": "256Mi"
-                    }
-                }
+                "log_volume_paths": ["/var/log/app"]
             }
         ]
     }
 }
 ```
-
-주요 필드는 다음과 같습니다.
 
 | 필드 | 설명 |
 | --- | --- |
@@ -83,13 +70,13 @@ sequenceDiagram
 | `log_volume_paths` | 애플리케이션 컨테이너와 사이드카가 공유할 로그 디렉터리 |
 | `resources` | 사이드카 리소스 구성. 없거나 잘못된 경우 기본값을 사용합니다. |
 
-Selector 및 Annotation의 공통 규칙은 [DataKit Operator 주입 규칙](datakit-operator.md#datakit-operator-inject)을 참조하십시오. logfwd는 첫 번째로 일치하는 규칙을 사용합니다.
+Operator는 네임스페이스와 레이블 조건에 맞는 첫 규칙을 선택합니다. `check_annotation: false`이면 워크로드 YAML 수정 없이 자동으로 주입합니다. `true`이면 Pod 템플릿에 `admission.datakit/logfwd.instances`도 있어야 하며 없으면 주입을 건너뜁니다. 개별 워크로드에서 끄려면 Pod 템플릿에 `admission.datakit/logfwd.enabled: "false"`를 설정합니다.
 
 ### 환경 변수 {#envs}
 
 | 환경 변수 | 설명 |
 | --- | --- |
-| `LOGFWD_DATAKIT_HOST` | DataKit 주소. 일반적으로 노드 IP를 사용합니다. |
+| `LOGFWD_DATAKIT_HOST` | 앱 Pod에서 연결할 수 있는 DataKit 호스트 이름 또는 IP. 예시는 Service DNS 사용 |
 | `LOGFWD_DATAKIT_PORT` | DataKit `logfwdserver` 포트. 기본값은 `9533`입니다. |
 | `LOGFWD_DATAKIT_OPERATOR_ENDPOINT` | CRD 구성을 동적으로 가져올 Operator 주소. 프로토콜을 생략하면 자동으로 `https://`를 사용합니다. |
 | `LOGFWD_GLOBAL_SOURCE` | 모든 로그 구성의 `source` 덮어쓰기 |
@@ -102,33 +89,19 @@ Selector 및 Annotation의 공통 규칙은 [DataKit Operator 주입 규칙](dat
 
 ### 구성 소스 {#log-configs}
 
-logfwd는 다음 세 가지 구성 소스를 지원합니다.
+수집 작업을 관리할 위치를 선택합니다.
 
-1. 권장: `LOGFWD_DATAKIT_OPERATOR_ENDPOINT`를 통해 `ClusterLoggingConfig`를 동적으로 가져옵니다.
-1. 규칙의 `log_configs`에 정적 작업을 구성합니다.
-1. 레거시 호환: `admission.datakit/logfwd.instances` Annotation을 통해 구성합니다.
-
-`log_configs`는 비워 둘 수 있습니다. 규칙이 일치하면 Operator는 사이드카를 주입하여 네트워크를 통해 CRD 구성을 가져올 수 있게 합니다. 세 소스 모두 유효한 구성을 제공하지 않으면 사이드카는 주입되지만 로그 수집 작업은 없습니다.
+- **중앙 관리(권장)**. [`ClusterLoggingConfig` 예시](operator-logfwd.md#crd-config)에 파일 경로와 소스를 지정합니다. `LOGFWD_DATAKIT_OPERATOR_ENDPOINT`를 유지하고 `log_configs`를 비워 둡니다. 사이드카는 60초마다 설정을 가져옵니다.
+- **고정 작업**. Operator 규칙의 `log_configs`에 JSON 배열을 문자열로 지정합니다. 정적 설정만 사용하면 동적 설정 주소는 생략합니다.
+- **기존 배포**. Pod 템플릿의 `admission.datakit/logfwd.instances`로 작업을 계속 지정할 수 있습니다. `log_configs`가 비어 있지 않으면 정적 작업에는 이 값이 우선합니다.
 
 정적 `log_configs` 예시:
 
 ```json
-[
-    {
-        "type": "file",
-        "source": "app",
-        "service": "checkout",
-        "path": "/var/log/app/*.log",
-        "multiline_match": "^\\d{4}-\\d{2}-\\d{2}",
-        "from_beginning": false,
-        "tags": {
-            "env": "production"
-        }
-    }
-]
+{
+    "log_configs": "[{\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"app\",\"service\":\"checkout\"}]"
+}
 ```
-
-이 배열은 Operator 구성의 `log_configs`에 JSON 문자열로 작성해야 합니다. 주요 필드는 `type`, `source`, `path`, `service`, `pipeline`, `storage_index`, `multiline_match`, `from_beginning`, `from_beginning_threshold_size`, `character_encoding` 및 `tags`입니다.
 
 ### 로그 디렉터리 {#volume-paths}
 
@@ -145,11 +118,11 @@ logfwd는 다음 세 가지 구성 소스를 지원합니다.
 - 같은 경로에 EmptyDir가 아닌 볼륨이 사용 중이면 Operator는 충돌을 기록하고 그 경로를 건너뜁니다.
 - 마운트 충돌을 방지하려면 상위 디렉터리와 하위 디렉터리를 함께 구성하지 마십시오.
 
-동적 CRD는 수집 작업만 업데이트할 수 있으며 이미 생성된 Pod의 볼륨은 변경할 수 없습니다. CRD에 새 파일 경로를 추가하기 전에 해당 디렉터리가 `log_volume_paths` 또는 애플리케이션 Pod 자체의 EmptyDir를 통해 사이드카와 공유되어 있는지 확인하십시오.
+이미 공유한 디렉터리의 수집 작업은 CRD를 수정하면 자동으로 반영됩니다. 새 디렉터리를 수집하려면 `log_volume_paths`에 추가하고 Pod를 다시 만들어 사이드카에서 읽을 수 있게 합니다.
 
 ## ClusterLoggingConfig {#crd-config}
 
-다음 리소스는 `middleware` Namespace에서 `app=logging` Label이 있는 Pod와 일치합니다.
+아래 리소스를 `app-logs.yaml`로 저장하고 `kubectl apply -f app-logs.yaml`을 실행합니다. Operator 규칙은 사이드카를 주입할 Pod를 선택합니다. 이 리소스는 같은 네임스페이스와 레이블로 Pod를 선택하고 사이드카가 읽을 파일을 지정합니다.
 
 ```yaml
 apiVersion: logging.datakits.io/v1alpha1
@@ -162,18 +135,23 @@ spec:
     podLabelSelector: "app=logging"
   podTargetLabels:
     - app
-    - env
   configs:
     - type: file
       source: app
       service: checkout
       path: /var/log/app/*.log
-      multiline_match: "^\\d{4}-\\d{2}-\\d{2}"
-      tags:
-        team: checkout
 ```
 
 Operator 저장소에서는 이 CRD를 설치하지 않습니다. 전체 필드와 CRD 설치 방법은 [Kubernetes 컨테이너 로그 CRD 구성](../integrations/container-log-for-k8s-crd.md)을 참조하십시오.
+
+### 로그 출력 카테고리 {#output-categories}
+
+Operator v1.10.1부터 `spec.configs[].output_categories`로 logfwd의 출력 카테고리를 지정할 수 있습니다. 이 필드를 사용하려면 새 CRD를 적용하고 logfwd 사이드카와 수신 측 DataKit을 `2.20.0`으로 업그레이드하십시오. 사용자 지정 주입 규칙을 사용하는 경우 규칙에서 logfwd 이미지를 업데이트한 뒤 애플리케이션 Pod를 다시 만드십시오.
+
+- 필드를 생략하거나 `["logging"]`으로 설정하면 일반 로그에만 기록합니다.
+- `["security_logging"]`으로 설정하면 보안 로그에만 기록합니다.
+- `["logging", "security_logging"]`으로 설정하면 두 카테고리 모두에 기록합니다.
+- 빈 배열 `[]`을 명시하면 새 CRD의 검증에서 거부됩니다.
 
 ## Deployment 예시 {#inject-logfwd-example}
 
@@ -192,26 +170,21 @@ spec:
     metadata:
       labels:
         app: logging
-      annotations:
-        admission.datakit/logfwd.enabled: "true"
     spec:
       containers:
         - name: app
-          image: nginx:1.25
-          volumeMounts:
-            - name: app-logs
-              mountPath: /var/log/app
-      volumes:
-        - name: app-logs
-          emptyDir: {}
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-생성한 후 다음을 확인합니다.
+예시에 사용할 `middleware` 네임스페이스를 준비합니다. Operator ConfigMap을 직접 수정했다면 Operator를 재시작한 뒤 앱 Pod를 생성하거나 다시 만듭니다. 이 예시는 5초마다 `/var/log/app/app.log`에 로그 한 줄을 씁니다.
 
 ```shell
-kubectl -n middleware get pod -l app=logging
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pods -l app=logging -o custom-columns='POD:.metadata.name,CONTAINERS:.spec.containers[*].name'
+kubectl -n middleware exec deployment/logging-demo -c app -- tail -n 1 /var/log/app/app.log
+kubectl -n middleware logs deployment/logging-demo -c datakit-logfwd
 ```
 
-Pod에는 `datakit-logfwd` 사이드카가 있어야 하며 `/var/log/app`을 공유해야 합니다. 로그가 수집되지 않으면 DataKit `9533` 포트, `LOGFWD_DATAKIT_OPERATOR_ENDPOINT`, `ClusterLoggingConfig` 일치 결과 및 사이드카 로그를 확인하십시오.
+새 Pod에 `datakit-logfwd` 컨테이너가 있고 앱 파일에 `sample log`가 있는지 확인합니다. 로그 화면에서 `source=app`로 검색합니다. 기록이 없으면 DataKit의 `9533` 포트 연결과 `ClusterLoggingConfig` 선택 조건을 확인하세요.

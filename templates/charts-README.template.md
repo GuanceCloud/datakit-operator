@@ -20,7 +20,11 @@ helm uninstall datakit-operator -n datakit
 
 ## Tracing injection
 
-The chart includes a Java Beacon rule for Pods labeled `admission.datakit/beacon-language=java` in the `default` namespace. See the guides for [Beacon](https://docs.(@BRAND_DOMAIN)/datakit/operator-beacon/), [OpenTelemetry](https://docs.(@BRAND_DOMAIN)/datakit/operator-otel/), and [DDTrace](https://docs.(@BRAND_DOMAIN)/datakit/operator-ddtrace/).
+The chart includes a Java Beacon rule for Pods with the `admission.datakit/beacon-java-lib.version` version annotation in the `default` namespace. See the guides for [Beacon](https://docs.(@BRAND_DOMAIN)/datakit/operator-beacon/), [OpenTelemetry](https://docs.(@BRAND_DOMAIN)/datakit/operator-otel/), and [DDTrace](https://docs.(@BRAND_DOMAIN)/datakit/operator-ddtrace/).
+
+## Logs and profiles
+
+Use [logfwd](https://docs.(@BRAND_DOMAIN)/datakit/operator-logfwd/) to forward log files through a sidecar or [logging configuration injection](https://docs.(@BRAND_DOMAIN)/datakit/operator-logging/) for direct collection by DataKit on the node. Use [Flameshot](https://docs.(@BRAND_DOMAIN)/datakit/operator-flameshot/) to profile processes on a schedule or at CPU or memory thresholds.
 
 ## Central election
 

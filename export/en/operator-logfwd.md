@@ -1,8 +1,8 @@
 # Injecting logfwd with DataKit Operator
 
-logfwd collects file logs that are not written to container standard output. DataKit Operator injects a `datakit-logfwd` Sidecar into the target Pod and shares the application container's log directories with the Sidecar. The Sidecar then sends the logs to DataKit `logfwdserver`.
+Use logfwd to forward application log files through a sidecar. The Operator injects `datakit-logfwd`, which reads the shared log directory and sends records to the DataKit `logfwdserver` input. For direct collection by DataKit on the node, see [logging configuration injection](operator-logging.md).
 
-Starting with v1.7.0, using the `ClusterLoggingConfig` CRD to manage collection configurations centrally is recommended. By default, the Sidecar fetches the latest configuration from the Operator every 60 seconds, so application Pods do not need to be recreated when collection rules change.
+Use an Operator rule to select Pods for injection and a `ClusterLoggingConfig` to specify the files to collect. The dynamic configuration example below requires Operator v1.7.2 or later.
 
 ```mermaid
 sequenceDiagram
@@ -21,16 +21,15 @@ sequenceDiagram
 
 ## Prerequisites {#prerequisites}
 
-- DataKit has enabled `logfwdserver`, which listens on port `9533` by default.
+- [Install DataKit Operator](datakit-operator.md#install) and enable `logfwdserver` in DataKit.
 - The DataKit Service exposes `9533`, and application Pods can access DataKit.
 - For dynamic configuration, the `logging.datakits.io/v1alpha1 ClusterLoggingConfig` CRD is installed in the cluster and the Operator ServiceAccount has `get`, `list`, and `watch` permissions.
-- The logfwd Sidecar must be able to access the application log directories. These directories should use a shared EmptyDir, or the Operator should create and mount them based on `log_volume_paths`.
 
-For the legacy method, see [logfwd injection in v1.6.0 and earlier](operator-v1.6.0-logfwd.md).
+For older deployments, see [logfwd on v1.6.x and earlier](operator-v1.6.0-logfwd.md).
 
 ## Operator Configuration {#datakit-operator-inject-logfwd-instructions}
 
-Add a rule to `admission_inject_v2.logfwds`:
+Configure `admission_inject_v2.logfwds` in the Operator. The default rule selects the `default` namespace. To limit injection there to particular applications, add a label selector to that rule. This example selects Pods in `middleware` with the existing label `app=logging` and shares `/var/log/app`. Adapt the namespace, labels, and log directory in the rule for your application.
 
 ```json
 {
@@ -43,7 +42,7 @@ Add a rule to `admission_inject_v2.logfwds`:
                 "check_annotation": false,
                 "image": "{{.LogfwdImage}}",
                 "envs": {
-                    "LOGFWD_DATAKIT_HOST": "{fieldRef:status.hostIP}",
+                    "LOGFWD_DATAKIT_HOST": "datakit-service.datakit.svc",
                     "LOGFWD_DATAKIT_PORT": "9533",
                     "LOGFWD_DATAKIT_OPERATOR_ENDPOINT": "datakit-operator.datakit.svc:443",
                     "LOGFWD_GLOBAL_SERVICE": "{fieldRef:metadata.labels['app']}",
@@ -52,24 +51,12 @@ Add a rule to `admission_inject_v2.logfwds`:
                     "LOGFWD_POD_IP": "{fieldRef:status.podIP}"
                 },
                 "log_configs": "",
-                "log_volume_paths": ["/var/log/app"],
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "128Mi"
-                    },
-                    "limits": {
-                        "cpu": "200m",
-                        "memory": "256Mi"
-                    }
-                }
+                "log_volume_paths": ["/var/log/app"]
             }
         ]
     }
 }
 ```
-
-Common fields:
 
 | Field | Description |
 | --- | --- |
@@ -83,13 +70,13 @@ Common fields:
 | `log_volume_paths` | Log directories shared between application containers and the Sidecar |
 | `resources` | Sidecar resource configuration; defaults are used when missing or invalid |
 
-For the general rules governing selectors and Annotations, see [DataKit Operator injection rules](datakit-operator.md#datakit-operator-inject). logfwd uses the first matching rule.
+The Operator selects the first rule whose namespace and label selectors match. With `check_annotation: false`, injection is automatic and requires no workload YAML changes. With `true`, the selected rule also requires `admission.datakit/logfwd.instances` on the Pod template. Without it, injection is skipped. Set `admission.datakit/logfwd.enabled: "false"` on a Pod template to disable logfwd for that workload.
 
 ### Environment Variables {#envs}
 
 | Environment variable | Description |
 | --- | --- |
-| `LOGFWD_DATAKIT_HOST` | DataKit address, usually the node IP |
+| `LOGFWD_DATAKIT_HOST` | DataKit hostname or IP reachable from application Pods. The example uses Service DNS. |
 | `LOGFWD_DATAKIT_PORT` | DataKit `logfwdserver` port; defaults to `9533` |
 | `LOGFWD_DATAKIT_OPERATOR_ENDPOINT` | Operator address for dynamically fetching CRD configurations; `https://` is used automatically when the protocol is omitted |
 | `LOGFWD_GLOBAL_SOURCE` | Overrides `source` in all log configurations |
@@ -102,33 +89,19 @@ For the general rules governing selectors and Annotations, see [DataKit Operator
 
 ### Configuration Sources {#log-configs}
 
-logfwd supports three configuration sources:
+Choose where to maintain the collection tasks.
 
-1. Recommended: use `LOGFWD_DATAKIT_OPERATOR_ENDPOINT` to dynamically fetch `ClusterLoggingConfig`.
-1. Configure static tasks in the rule's `log_configs`.
-1. Legacy compatibility: configure through the `admission.datakit/logfwd.instances` Annotation.
-
-`log_configs` can be empty. As long as the rule matches, the Operator still injects the Sidecar so it can fetch CRD configurations over the network. If none of the three sources provides a valid configuration, the Sidecar is injected but has no log collection tasks.
+- **Central management (recommended).** Set file paths and sources in the [`ClusterLoggingConfig` example](operator-logfwd.md#crd-config). Keep `LOGFWD_DATAKIT_OPERATOR_ENDPOINT` and leave `log_configs` empty. The sidecar polls every 60 seconds.
+- **Fixed tasks.** Set `log_configs` in the Operator rule to a JSON array encoded as a string. Omit the Operator endpoint when using static configuration alone.
+- **Existing deployments.** Pod templates can continue to supply tasks in `admission.datakit/logfwd.instances`. A nonempty `log_configs` takes precedence for static tasks.
 
 Example static `log_configs`:
 
 ```json
-[
-    {
-        "type": "file",
-        "source": "app",
-        "service": "checkout",
-        "path": "/var/log/app/*.log",
-        "multiline_match": "^\\d{4}-\\d{2}-\\d{2}",
-        "from_beginning": false,
-        "tags": {
-            "env": "production"
-        }
-    }
-]
+{
+    "log_configs": "[{\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"app\",\"service\":\"checkout\"}]"
+}
 ```
-
-Write this array as a JSON string in `log_configs` in the Operator configuration. Common fields include `type`, `source`, `path`, `service`, `pipeline`, `storage_index`, `multiline_match`, `from_beginning`, `from_beginning_threshold_size`, `character_encoding`, and `tags`.
 
 ### Log Directories {#volume-paths}
 
@@ -145,11 +118,11 @@ Write this array as a JSON string in `log_configs` in the Operator configuration
 - If the same path uses a volume other than EmptyDir, the Operator logs a conflict and skips the path.
 - Avoid configuring both a parent directory and its child directory, which can cause mount conflicts.
 
-The dynamic CRD can update collection tasks but cannot modify volumes in an existing Pod. Before adding a file path to the CRD, ensure that its directory is already shared with the Sidecar through `log_volume_paths` or the application Pod's own EmptyDir.
+The sidecar picks up CRD changes for files in directories it already shares. To collect from another directory, add it to `log_volume_paths` so the sidecar can read it when the Pod is recreated.
 
 ## ClusterLoggingConfig {#crd-config}
 
-The following resource matches Pods in the `middleware` Namespace with the `app=logging` label:
+Save this resource as `app-logs.yaml` and run `kubectl apply -f app-logs.yaml`. The Operator rule selects Pods for injection. This resource selects the files their sidecars read, using the same namespace and labels to target the Pods.
 
 ```yaml
 apiVersion: logging.datakits.io/v1alpha1
@@ -162,18 +135,23 @@ spec:
     podLabelSelector: "app=logging"
   podTargetLabels:
     - app
-    - env
   configs:
     - type: file
       source: app
       service: checkout
       path: /var/log/app/*.log
-      multiline_match: "^\\d{4}-\\d{2}-\\d{2}"
-      tags:
-        team: checkout
 ```
 
 The Operator repository does not install this CRD. For all fields and CRD installation instructions, see [Kubernetes container log CRD configuration](../integrations/container-log-for-k8s-crd.md).
+
+### Log output categories {#output-categories}
+
+Starting with Operator v1.10.1, use `spec.configs[].output_categories` to select which categories logfwd writes to. Before enabling the field, apply the updated CRD and upgrade the logfwd sidecar and receiving DataKit to `2.20.0`. If you use a custom injection rule, update the logfwd image in the rule and recreate the application Pods.
+
+- Omit the field or set it to `["logging"]` to write ordinary logs only.
+- Set it to `["security_logging"]` to write security logs only.
+- Set it to `["logging", "security_logging"]` to write to both categories.
+- The updated CRD rejects an explicit empty array `[]`.
 
 ## Deployment Example {#inject-logfwd-example}
 
@@ -192,26 +170,21 @@ spec:
     metadata:
       labels:
         app: logging
-      annotations:
-        admission.datakit/logfwd.enabled: "true"
     spec:
       containers:
         - name: app
-          image: nginx:1.25
-          volumeMounts:
-            - name: app-logs
-              mountPath: /var/log/app
-      volumes:
-        - name: app-logs
-          emptyDir: {}
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-After creation, check:
+Create the `middleware` namespace for this example. After editing the Operator ConfigMap directly, restart the Operator, then create or recreate the application Pods. The example writes a line to `/var/log/app/app.log` every five seconds.
 
 ```shell
-kubectl -n middleware get pod -l app=logging
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pods -l app=logging -o custom-columns='POD:.metadata.name,CONTAINERS:.spec.containers[*].name'
+kubectl -n middleware exec deployment/logging-demo -c app -- tail -n 1 /var/log/app/app.log
+kubectl -n middleware logs deployment/logging-demo -c datakit-logfwd
 ```
 
-The Pod should contain the `datakit-logfwd` Sidecar and share `/var/log/app`. If no logs are collected, also check DataKit port `9533`, `LOGFWD_DATAKIT_OPERATOR_ENDPOINT`, the `ClusterLoggingConfig` match result, and the Sidecar logs.
+Check that the new Pod has a `datakit-logfwd` container and that the application file contains `sample log`. In the log explorer, filter by `source=app` to find the record. If it is missing, check connectivity to DataKit on port `9533` and the `ClusterLoggingConfig` selectors.

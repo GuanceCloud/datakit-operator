@@ -12,11 +12,6 @@ spec:
     metadata:
       labels:
         app: beacon-nodejs-demo
-        admission.datakit/beacon-language: nodejs
-      annotations:
-        admission.datakit/beacon.enabled: "true"
-        admission.datakit/otel.enabled: "false"
-        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app

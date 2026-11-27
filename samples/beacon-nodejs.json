@@ -5,10 +5,10 @@
         "name": "beacon-nodejs",
         "language": "nodejs",
         "namespace_selectors": [
-          "*"
+          "^default$"
         ],
         "label_selectors": [
-          "admission.datakit/beacon-language=nodejs"
+          "app=beacon-nodejs-demo"
         ],
         "image": "ghcr.io/beacon-observability/beacon-nodejs:2.0.2@sha256:f9aeac2c291361db7696f6dd154f26b9dd6c2231bc6bbdc4ed20ef484c241f3e",
         "image_pull_policy": "IfNotPresent",

@@ -21,10 +21,10 @@ Admission is fail-open: if injection fails, the Operator logs the error but does
 | [Beacon automatic injection](operator-beacon.md) | Java, Node.js, and Python |
 | [OpenTelemetry automatic injection](operator-otel.md) | Java, Node.js, and Python |
 | [DDTrace automatic injection](operator-ddtrace.md) | Java, Node.js, Python, and PHP |
-| [logfwd injection](operator-logfwd.md) | Collects file logs not written to container standard output through a Sidecar |
-| [Flameshot injection](operator-flameshot.md) | Dynamically collects application Profiling data |
-| [Profiler injection](operator-asyncprofile.md) | Supports legacy injection methods such as async-profiler and [py-spy](operator-pyspy.md) |
-| [Logging configuration injection](operator-logging.md) | Adds the `datakit/logs` Annotation and corresponding file volume mounts |
+| [logfwd injection](operator-logfwd.md) | Forward application log files to DataKit through a sidecar in the Pod |
+| [Flameshot injection](operator-flameshot.md) | Profile Java, Python, or Go processes on a schedule or when CPU or memory reaches a threshold |
+| [Legacy Profiler injection](operator-profiler.md) | Sample Java applications with async-profiler and CPython applications with py-spy |
+| [Logging configuration injection](operator-logging.md) | Collect logs directly with DataKit on the node. The Operator sets `datakit/logs` and mounts directories for file logs. |
 | [Cluster API](datakit-operator.md#cluster-api) | Proxies queries for Pod data in the cluster, reducing direct access to the API Server from DataKit |
 | [Central election coordination](datakit-operator.md#central-election) | Uses Kubernetes Leases to select the Collection Leader among DataKit instances in the cluster |
 
@@ -39,20 +39,11 @@ Admission is fail-open: if injection fails, the Operator logs the error but does
 <!-- markdownlint-disable MD046 -->
 === "Deployment"
 
-    Download [*datakit-operator.yaml*](https://static.<<<custom_key.brand_main_domain>>>/datakit-operator/datakit-operator.yaml){:target="_blank"} and install it:
+    If the `datakit` namespace does not exist, create it with `kubectl create namespace datakit`. Then download and apply the [*datakit-operator.yaml*](https://static.<<<custom_key.brand_main_domain>>>/datakit-operator/datakit-operator.yaml){:target="_blank"}.
 
     ```shell
-    kubectl create namespace datakit
     wget https://static.<<<custom_key.brand_main_domain>>>/datakit-operator/datakit-operator.yaml
     kubectl apply -f datakit-operator.yaml
-    kubectl get pod -n datakit
-    ```
-
-    After the Pod starts successfully, its status should be `Running`:
-
-    ```text
-    NAME                                READY   STATUS    RESTARTS   AGE
-    datakit-operator-f948897fb-5w5nm    1/1     Running   0          15s
     ```
 
 === "Helm"
@@ -69,38 +60,32 @@ Admission is fail-open: if injection fails, the Operator logs the error but does
         -n datakit --create-namespace
     ```
 
-    Check the deployment status:
+    ??? note "Upgrade a Helm release"
 
-    ```shell
-    helm -n datakit list
-    ```
+        Before upgrading, export your custom values.
 
-    Upgrade:
+        ```shell
+        helm -n datakit get values datakit-operator -o yaml > values.yaml
+        ```
 
-    Export your custom values.
+        To use the image version from the new chart, remove any old pinned `image.tag`. A custom `configmap.jsonconfig` replaces the new chart’s default rules. By default, `helm get values` exports only user-supplied values. If you rely on the old chart’s default DDTrace Java rule, back up the active `jsonconfig` before upgrading and include that rule in the new configuration.
 
-    ```shell
-    helm -n datakit get values datakit-operator -o yaml > values.yaml
-    ```
+        ```shell
+        helm upgrade datakit-operator datakit-operator --reset-values \
+            <<<% if custom_key.brand_key == 'guance' -%>>>
+            --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
+            <<<% else -%>>>
+            --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/truewatch \
+            <<<% endif -%>>>
+            -n datakit \
+            -f values.yaml
+        ```
 
-    To use the image version from the new chart, remove any old pinned `image.tag`. A custom `configmap.jsonconfig` replaces the new chart’s default rules. By default, `helm get values` exports only user-supplied values. If you rely on the old chart’s default DDTrace Java rule, back up the active `jsonconfig` before upgrading and include that rule in the new configuration.
+    ??? note "Uninstall a Helm release"
 
-    ```shell
-    helm upgrade datakit-operator datakit-operator --reset-values \
-        <<<% if custom_key.brand_key == 'guance' -%>>>
-        --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/datakit-operator \
-        <<<% else -%>>>
-        --repo https://pubrepo.<<<custom_key.brand_main_domain>>>/chartrepo/truewatch \
-        <<<% endif -%>>>
-        -n datakit \
-        -f values.yaml
-    ```
-
-    Uninstall:
-
-    ```shell
-    helm uninstall datakit-operator -n datakit
-    ```
+        ```shell
+        helm uninstall datakit-operator -n datakit
+        ```
 
 ???+ attention
 
@@ -108,37 +93,179 @@ Admission is fail-open: if injection fails, the Operator logs the error but does
     - If `InvalidImageName` occurs or an image cannot be pulled, check the image address, registry permissions, and node network.
 <!-- markdownlint-enable MD046 -->
 
+### Verify the installation {#verify-install}
+
+Wait for the Operator to become ready, then test injection with the default Java Beacon rule. The server-side dry run goes through the cluster’s webhook without saving a Pod or pulling an image.
+
+```shell
+kubectl -n datakit rollout status deployment/datakit-operator --timeout=2m
+kubectl -n default run datakit-injection-check \
+  --image=eclipse-temurin:17-jre \
+  --annotations='admission.datakit/beacon-java-lib.version=1.3.4' \
+  --dry-run=server -o jsonpath='{.spec.initContainers[*].name}{"\n"}'
+```
+
+If the output includes `datakit-beacon-lib-init`, the webhook injected Beacon into this request. If you customized the rules, adjust the namespace, labels, and annotations to match. If the expected init container is missing, see [Troubleshoot injection](datakit-operator.md#debug).
+
 ### Configuration {#jsonconfig}
 
-The Operator uses JSON configuration. Deployment manifests generally store the configuration in a ConfigMap and load it through the `ENV_JSON_CONFIG` environment variable.
+Check the rules configured in the cluster. To enable another feature, add the rule from its guide to the existing configuration and keep the rules for other features.
 
-`admission_inject_v2` is used starting with v1.8.0:
+```shell
+kubectl -n datakit get configmap datakit-operator-config -o jsonpath='{.data.jsonconfig}{"\n"}'
+```
+
+For a single-manifest deployment, edit `data.jsonconfig` in the `datakit-operator-config` ConfigMap. For Helm, edit `configmap.jsonconfig` in your values and upgrade the release. After editing the ConfigMap directly, restart the Operator, then recreate the application Pods that need the new rules.
+
+Since v1.7.0, injection rules are configured under `admission_inject_v2`. The release includes a [default Java Beacon rule](operator-beacon.md#beacon-options). The `otels` and `ddtraces` lists are empty by default.
+
+#### Upgrade an existing configuration {#upgrade-rules}
+
+Back up the active `jsonconfig` before upgrading. Keeping it preserves your rules. If you adopt the new defaults, check the following for each workload.
+
+- **Beacon**. For workloads that used `admission.datakit/beacon-language=java`, add the version annotation required by the default rule or configure the Operator to match existing labels.
+- **DDTrace and OTel**. To keep using either probe, copy its rules and ensure Beacon does not select those workloads first. To switch to Beacon, verify the DataKit `opentelemetry` input, configure Beacon, and recreate the Pods.
+- **logfwd and Flameshot**. The default rules match the namespace exactly with `^default$`. Add selectors for other namespaces you still need, such as `default-test`. Flameshot also requires `processes`.
+
+The legacy `admission_inject` configuration remains supported. A valid `ddtrace`, `logfwd`, or `profiler` entry in the legacy configuration overrides the corresponding v2 rules. Do not maintain two valid configurations for the same feature during an upgrade.
+
+## Injection Rules {#datakit-operator-inject}
+
+In the Operator YAML, `namespace_selectors` matches the Pod’s namespace and `label_selectors` matches its existing labels. For features that support `check_annotation`, the rule then determines whether the Pod also needs an annotation.
+
+| Operator rule | What to change in the workload |
+| --- | --- |
+| `check_annotation: false` (default) | Keep the existing namespace and labels, such as `app=order-service`. Matching Pods receive the injection without changes to the workload YAML. |
+| `check_annotation: true` | Add the [annotation required by the feature](datakit-operator.md#check-annotation-config) to the Pod template of each matching workload you want to instrument. |
+
+### Selector Configuration {#selectors-injection}
+
+`namespace_selectors` and `label_selectors` are both arrays:
+
+- Multiple selectors in the same array are matched with OR.
+- When both arrays are configured, both the Namespace and Label dimensions must match.
+- Configure at least one selector list for injection. If you configure only one, a match in that list is sufficient.
+- Logging configuration injection (`admission_mutate.loggings`) requires both selector lists.
+
+`namespace_selectors` uses Go regular expressions. The string `"*"` is shorthand for matching all Namespaces; use `^` and `$` for exact matches. `label_selectors` uses Kubernetes Label Selector syntax and extends `=`, `==`, and `!=` with glob matching.
+
+The following rule matches only Pods in the `production` Namespace that have the `app=order-service` label:
 
 ```json
 {
-    "server_listen": "0.0.0.0:9543",
-    "log_level": "info",
-    "admission_inject_v2": {
-        "beacons": [],
-        "otels": [],
-        "ddtraces": [],
-        "logfwds": [],
-        "flameshots": [],
-        "profilers": []
-    },
-    "admission_mutate": {
-        "loggings": []
+    "namespace_selectors": ["^production$"],
+    "label_selectors": ["app=order-service"]
+}
+```
+
+The Operator checks Beacon, OpenTelemetry, then DDTrace. For each probe it selects the first rule whose selectors and annotation requirements the Pod meets. Use selectors to distinguish workloads by language because the Operator does not detect the application language.
+
+### Annotation Configuration {#annotation-injection}
+
+Add Annotations to the Pod or to `.spec.template.metadata.annotations` in a controller such as a Deployment.
+
+| Annotation | Purpose |
+| --- | --- |
+| `admission.datakit/enabled` | Controls all Operator changes to the Pod; has the highest priority |
+| `admission.datakit/tracing.enabled` | Controls Beacon, OTel, and DDTrace together. Setting it to `false` still allows features such as logfwd |
+| `admission.datakit/beacon.enabled` | Controls Beacon injection |
+| `admission.datakit/otel.enabled` | Controls OTel injection |
+| `admission.datakit/ddtrace.enabled` | Controls DDTrace injection |
+| `admission.datakit/logfwd.enabled` | Controls logfwd injection |
+| `admission.datakit/flameshot.enabled` | Controls Flameshot injection |
+| `admission.datakit/profiler.enabled` | Controls legacy Profiler injection |
+
+Set a switch to `false` to disable that feature. Missing or unparseable values default to `true`. A Pod with `true` must still meet the rule’s selector and annotation requirements.
+
+### `check_annotation` {#check-annotation-config}
+
+| Feature | Annotation required when `check_annotation: true` |
+| --- | --- |
+| Beacon | `admission.datakit/beacon-<language>-lib.version` |
+| OTel | `admission.datakit/otel-<language>-lib.version` |
+| DDTrace | `admission.datakit/<language>-lib.version` |
+| Profiler | `admission.datakit/<language>-profiler.version` |
+| logfwd | `admission.datakit/logfwd.instances` |
+
+A nonempty version value replaces the tag in `image` and keeps the registry and image name. The logfwd annotation supplies the logging configuration.
+
+### Image Pull Policy {#image-pull-policy}
+
+In an `admission_inject_v2` rule, set `image_pull_policy` alongside `image`. Allowed values are `Always` (default), `IfNotPresent`, and `Never`.
+
+For example, configure the corresponding rule in `admission_inject_v2.beacons` as follows:
+
+```json
+{
+    "name": "beacon-java",
+    "language": "java",
+    "namespace_selectors": ["^default$"],
+    "label_selectors": ["app=order-service"],
+    "image": "{{.BeaconJavaImage}}",
+    "image_pull_policy": "IfNotPresent"
+}
+```
+
+`IfNotPresent` reuses the local image when it is already present on the node; `Never` requires the image to be available on the node in advance. Use fixed versions to avoid reusing an old cached image with a mutable tag. This setting controls newly injected containers only. Helm's `image.pullPolicy` still controls only the Operator's own image.
+
+After changing the configuration, restart the Operator and recreate the application Pods. Existing containers keep their pull policies. The deprecated `admission_inject` retains the default `Always`; to use the new setting, remove any active legacy configuration that overrides the corresponding v2 rules.
+
+## Environment Variable Value References {#downwardapi}
+
+The `envs` field in an injection rule supports literal values and placeholders that are converted to native Kubernetes `fieldRef`, `resourceFieldRef`, and `secretKeyRef` references.
+
+| Format | Description |
+| --- | --- |
+| `{fieldRef:metadata.name}` | Pod name |
+| `{fieldRef:metadata.namespace}` | Pod Namespace |
+| `{fieldRef:metadata.uid}` | Pod UID |
+| `{fieldRef:metadata.annotations['<KEY>']}` | Specified Pod Annotation |
+| `{fieldRef:metadata.labels['<KEY>']}` | Specified Pod Label |
+| `{fieldRef:spec.serviceAccountName}` | ServiceAccount name |
+| `{fieldRef:spec.nodeName}` | Node name |
+| `{fieldRef:status.hostIP}` | Primary node IP |
+| `{fieldRef:status.hostIPs}` | Dual-stack node IPs |
+| `{fieldRef:status.podIP}` | Primary Pod IP |
+| `{resourceFieldRef:limits.cpu}` | CPU limit of the first application container, in thousandths of a CPU core |
+| `{resourceFieldRef:limits.memory}` | Memory limit of the first application container, in MiB |
+| `{resourceFieldRef:requests.cpu}` | CPU request of the first application container, in thousandths of a CPU core |
+| `{resourceFieldRef:requests.memory}` | Memory request of the first application container, in MiB |
+| `{secretKeyRef:<SECRET_NAME>.<KEY>}` | Secret key in the Pod's Namespace |
+
+Environment variables preserve configuration order. Later values can reference earlier variables using Kubernetes `$(VAR)` syntax:
+
+```json
+{
+    "envs": {
+        "POD_NAME": "{fieldRef:metadata.name}",
+        "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+        "RESOURCE_TAGS": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE)"
     }
 }
 ```
 
-The preceding example shows the configuration structure. The shipped Java Beacon rule matches only Pods labeled `admission.datakit/beacon-language=java` in the `default` namespace. The default `otels` and `ddtraces` are empty.
+Unrecognized placeholders are injected as ordinary strings. `resourceFieldRef` references only the first application container. If that container does not declare the corresponding request or limit, the environment variable is not injected.
 
-The Operator does not detect container languages. Choose an agent from [Features and guides](datakit-operator.md#supported-operator).
+### `{secretKeyRef:*}` {#secretkeyref}
 
-Back up your existing `jsonconfig` before upgrading. To keep DDTrace, carry its `ddtraces` rules into the new configuration and disable Beacon for those workloads. To keep OTel, retain its existing rules as well. To switch to Beacon, enable and verify the DataKit `opentelemetry` input before adding the language label and recreating Pods.
+The Secret reference format is:
 
-The legacy `admission_inject` configuration remains supported. A valid `ddtrace`, `logfwd`, or `profiler` entry in the legacy configuration overrides the corresponding v2 rules. Do not maintain two valid configurations for the same feature during an upgrade.
+```text
+{secretKeyRef:<secret-name>.<key>}
+```
+
+For example:
+
+```json
+{
+    "envs": {
+        "ACCESS_KEY_ID": "{secretKeyRef:flameshot-oss.access_key_id}",
+        "ACCESS_KEY_SECRET": "{secretKeyRef:flameshot-oss.access_key_secret}"
+    }
+}
+```
+
+The Operator does not read the Secret; Kubernetes resolves the reference when the container starts. The Secret must be in the same Namespace as the application Pod. If the Secret or key does not exist, the Pod enters `CreateContainerConfigError`. Because `.` separates the Secret name from the key, the Secret name in this format cannot contain `.`.
 
 ## Cluster API {#cluster-api}
 
@@ -232,150 +359,6 @@ kubectl -n datakit rollout status deployment/datakit-operator
 
 After granting the permissions, configure and restart DataKit as described above. A missing Lease object is not an error. Missing Lease permissions make central election unavailable but do not affect other DataKit Operator services.
 
-## Injection Rules {#datakit-operator-inject}
-
-Every injection configuration must first match a Pod through selectors. An Annotation can reject injection or, when `check_annotation` is enabled, further restrict injection. It cannot trigger injection independently of selectors.
-
-### Selector Configuration {#selectors-injection}
-
-`namespace_selectors` and `label_selectors` are both arrays:
-
-- Multiple selectors in the same array are matched with OR.
-- When both arrays are configured, both the Namespace and Label dimensions must match.
-- When an injection rule configures only one dimension, only that dimension is used. If neither dimension is configured, the current rule is disabled and evaluation continues with subsequent rules.
-- Logging mutation rules require both dimensions. If either dimension is missing, the current rule is disabled.
-
-`namespace_selectors` uses Go regular expressions. The string `"*"` is shorthand for matching all Namespaces; use `^` and `$` for exact matches. `label_selectors` uses Kubernetes Label Selector syntax and extends `=`, `==`, and `!=` with glob matching.
-
-Empty strings, whitespace-only values, invalid Namespace regular expressions, and invalid or empty-constraint Label selectors are invalid entries. At startup, the Operator logs a warning and ignores each invalid entry. If a configured dimension has no valid entries left, the current rule is disabled and evaluation continues with subsequent rules. Use `"*"` to explicitly match all Namespaces.
-
-The following rule matches only Pods in the `production` Namespace that have the `admission.datakit/beacon-language=java` label:
-
-```json
-{
-    "namespace_selectors": ["^production$"],
-    "label_selectors": ["admission.datakit/beacon-language=java"]
-}
-```
-
-The Operator selects the first matching agent in the order Beacon → OpenTelemetry → DDTrace. For each agent, it uses the first rule that matches the selectors and annotations. A failed injection does not fall back. If the Operator detects an existing tracing agent in the Pod spec, it skips tracing injection. Use distinct labels for each language.
-
-### Annotation Configuration {#annotation-injection}
-
-Add Annotations to the Pod or to `.spec.template.metadata.annotations` in a controller such as a Deployment.
-
-| Annotation | Purpose |
-| --- | --- |
-| `admission.datakit/enabled` | Controls all Operator changes to the Pod; has the highest priority |
-| `admission.datakit/tracing.enabled` | Controls Beacon, OTel, and DDTrace together. Setting it to `false` still allows features such as logfwd |
-| `admission.datakit/beacon.enabled` | Controls Beacon injection |
-| `admission.datakit/otel.enabled` | Controls OTel injection |
-| `admission.datakit/ddtrace.enabled` | Controls DDTrace injection |
-| `admission.datakit/logfwd.enabled` | Controls logfwd injection |
-| `admission.datakit/flameshot.enabled` | Controls Flameshot injection |
-| `admission.datakit/profiler.enabled` | Controls legacy Profiler injection |
-
-These switch Annotations use permissive semantics: only a value that can be parsed as `false` disables the corresponding feature. A missing or unparseable Annotation is treated as `true`. Even when explicitly set to `true`, the Pod must still match the corresponding configuration rule.
-
-### `check_annotation` {#check-annotation-config}
-
-Beacon, OTel, DDTrace, logfwd, and legacy Profiler rules support `check_annotation`:
-
-| Value | Behavior |
-| --- | --- |
-| `false` | Default. No version or legacy configuration Annotation is required after the selectors match |
-| `true` | After the selectors match, the Annotation corresponding to the rule must also be present |
-
-The mappings are:
-
-| Feature | Annotation required when `check_annotation: true` |
-| --- | --- |
-| Beacon | `admission.datakit/beacon-<language>-lib.version` |
-| OTel | `admission.datakit/otel-<language>-lib.version` |
-| DDTrace | `admission.datakit/<language>-lib.version` |
-| Profiler | `admission.datakit/<language>-profiler.version` |
-| logfwd | `admission.datakit/logfwd.instances` |
-
-When `check_annotation: true` and the Pod provides the corresponding version Annotation, Beacon, OTel, DDTrace, and Profiler replace the tag in the rule's `image` without changing the image registry or name. Feature switch Annotations always apply, regardless of `check_annotation`.
-
-### Image Pull Policy {#image-pull-policy}
-
-Beacon, OTel, DDTrace, logfwd, Flameshot, and Profiler rules under `admission_inject_v2` support `image_pull_policy` alongside `image`. Valid values are `Always`, `IfNotPresent`, and `Never`, with exact casing. Missing, empty, or invalid values (including incorrect JSON value types) fall back to `Always`; invalid values produce a warning.
-
-For example, configure the corresponding rule in `admission_inject_v2.beacons` as follows:
-
-```json
-{
-    "name": "beacon-java",
-    "language": "java",
-    "namespace_selectors": ["^default$"],
-    "label_selectors": ["admission.datakit/beacon-language=java"],
-    "image": "{{.BeaconJavaImage}}",
-    "image_pull_policy": "IfNotPresent"
-}
-```
-
-`IfNotPresent` reuses the local image when it is already present on the node; `Never` requires the image to be available on the node in advance. Use fixed versions to avoid reusing an old cached image with a mutable tag. This setting controls newly injected containers only. Helm's `image.pullPolicy` still controls only the Operator's own image.
-
-After changing the configuration, restart the Operator and recreate the application Pods. Existing containers keep their pull policies. The deprecated `admission_inject` retains the default `Always`; to use the new setting, remove any active legacy configuration that overrides the corresponding v2 rules.
-
-## Environment Variable Value References {#downwardapi}
-
-The `envs` field in an injection rule supports literal values and placeholders that are converted to native Kubernetes `fieldRef`, `resourceFieldRef`, and `secretKeyRef` references.
-
-| Format | Description |
-| --- | --- |
-| `{fieldRef:metadata.name}` | Pod name |
-| `{fieldRef:metadata.namespace}` | Pod Namespace |
-| `{fieldRef:metadata.uid}` | Pod UID |
-| `{fieldRef:metadata.annotations['<KEY>']}` | Specified Pod Annotation |
-| `{fieldRef:metadata.labels['<KEY>']}` | Specified Pod Label |
-| `{fieldRef:spec.serviceAccountName}` | ServiceAccount name |
-| `{fieldRef:spec.nodeName}` | Node name |
-| `{fieldRef:status.hostIP}` | Primary node IP |
-| `{fieldRef:status.hostIPs}` | Dual-stack node IPs |
-| `{fieldRef:status.podIP}` | Primary Pod IP |
-| `{resourceFieldRef:limits.cpu}` | CPU limit of the first application container, in thousandths of a CPU core |
-| `{resourceFieldRef:limits.memory}` | Memory limit of the first application container, in MiB |
-| `{resourceFieldRef:requests.cpu}` | CPU request of the first application container, in thousandths of a CPU core |
-| `{resourceFieldRef:requests.memory}` | Memory request of the first application container, in MiB |
-| `{secretKeyRef:<SECRET_NAME>.<KEY>}` | Secret key in the Pod's Namespace |
-
-Environment variables preserve configuration order. Later values can reference earlier variables using Kubernetes `$(VAR)` syntax:
-
-```json
-{
-    "envs": {
-        "POD_NAME": "{fieldRef:metadata.name}",
-        "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
-        "RESOURCE_TAGS": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE)"
-    }
-}
-```
-
-Unrecognized placeholders are injected as ordinary strings. `resourceFieldRef` references only the first application container. If that container does not declare the corresponding request or limit, the environment variable is not injected.
-
-### `{secretKeyRef:*}` {#secretkeyref}
-
-The Secret reference format is:
-
-```text
-{secretKeyRef:<secret-name>.<key>}
-```
-
-For example:
-
-```json
-{
-    "envs": {
-        "ACCESS_KEY_ID": "{secretKeyRef:flameshot-oss.access_key_id}",
-        "ACCESS_KEY_SECRET": "{secretKeyRef:flameshot-oss.access_key_secret}"
-    }
-}
-```
-
-The Operator does not read the Secret; Kubernetes resolves the reference when the container starts. The Secret must be in the same Namespace as the application Pod. If the Secret or key does not exist, the Pod enters `CreateContainerConfigError`. Because `.` separates the Secret name from the key, the Secret name in this format cannot contain `.`.
-
 ## FAQ {#faq}
 
 ### Disable Pod Changes {#disable-inject}
@@ -395,6 +378,10 @@ Check the following in order:
 1. Check whether the global `admission.datakit/enabled` switch or the feature switch is `false`. For Beacon, OpenTelemetry, or DDTrace, also check `admission.datakit/tracing.enabled`.
 1. When `check_annotation: true`, whether the correct version or configuration Annotation is present.
 1. Whether the Operator logs contain warnings about selectors, images, environment variables, or security context conflicts.
+
+```shell
+kubectl -n datakit logs deployment/datakit-operator --since=10m
+```
 
 If the Pod is stuck in initialization, inspect the init container events and logs. For an image pull failure, check the image address, node connectivity, and registry credentials.
 

@@ -8,6 +8,7 @@ package scripts
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -45,8 +46,10 @@ func TestDeploymentTemplatesUseTracingDefaults(t *testing.T) {
 			if strings.Index(rawConfig, `"beacons"`) > strings.Index(rawConfig, `"otels"`) || strings.Index(rawConfig, `"otels"`) > strings.Index(rawConfig, `"ddtraces"`) {
 				t.Fatal("tracing configuration must recommend Beacon, OTel, then DDTrace")
 			}
-			if java.Image != readExportImage(t, "../export/config.env", "BeaconJavaImage") {
-				t.Fatalf("default Beacon image %q differs from documentation", java.Image)
+			documentedImage := readExportImage(t, "../export/config.env", "BeaconJavaImage")
+			taggedImage, digest, _ := strings.Cut(java.Image, "@")
+			if taggedImage != documentedImage || !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(digest) {
+				t.Fatalf("default Beacon image %q must pin %q by SHA-256 digest", java.Image, documentedImage)
 			}
 			if err := cfg.Setup(); err != nil {
 				t.Fatal(err)
@@ -54,27 +57,8 @@ func TestDeploymentTemplatesUseTracingDefaults(t *testing.T) {
 			if java.ImagePullPolicy.Value() != "IfNotPresent" {
 				t.Fatalf("default Beacon image pull policy = %q, want IfNotPresent", java.ImagePullPolicy.Value())
 			}
-			for _, sample := range []struct {
-				namespace string
-				language  string
-				want      bool
-			}{
-				{"default", "java", true},
-				{"default", "", false},
-				{"default", "nodejs", false},
-				{"default", "python", false},
-				{"nondefault", "java", false},
-				{"default-test", "java", false},
-				{"datakit", "java", false},
-			} {
-				podLabels := map[string]string{}
-				if sample.language != "" {
-					podLabels["admission.datakit/beacon-language"] = sample.language
-				}
-				matched, _ := cfg.AdmissionInject.Beacons.MatchesAll(sample.namespace, podLabels)
-				if matched != sample.want {
-					t.Errorf("default Beacon rule matched namespace %q and language %q: %t", sample.namespace, sample.language, matched)
-				}
+			if !java.CheckAnnotation || len(java.Labels) != 0 {
+				t.Fatal("the default Java Beacon rule must require an annotation and accept Pods without labels")
 			}
 
 			envs := map[string]string{}
@@ -96,6 +80,25 @@ func TestDeploymentTemplatesUseTracingDefaults(t *testing.T) {
 
 	if len(configs) == len(paths) && configs[0] != configs[1] {
 		t.Fatal("Helm values and single-manifest templates must contain identical default JSON configuration")
+	}
+}
+
+func TestDefaultSidecarRulesMatchOnlyDefaultNamespace(t *testing.T) {
+	for _, path := range []string{"../templates/charts-values.template.yaml", "../templates/datakit-operator.template.yaml"} {
+		t.Run(path, func(t *testing.T) {
+			cfg, _ := readTemplateConfiguration(t, path)
+			if err := cfg.Setup(); err != nil {
+				t.Fatal(err)
+			}
+			for _, namespace := range []string{"default", "nondefault", "default-test"} {
+				want := namespace == "default"
+				logfwd, _ := cfg.AdmissionInject.Logfwds.Matches(namespace, nil)
+				flameshot, _ := cfg.AdmissionInject.Flameshots.Matches(namespace, nil)
+				if logfwd != want || flameshot != want {
+					t.Errorf("namespace %q: logfwd=%t flameshot=%t, want both %t", namespace, logfwd, flameshot, want)
+				}
+			}
+		})
 	}
 }
 
@@ -123,10 +126,6 @@ func TestInjectionSampleMatchesRecommendedDefaults(t *testing.T) {
 }
 
 func TestBeaconDeploymentSamples(t *testing.T) {
-	defaults, _ := readTemplateConfiguration(t, "../templates/charts-values.template.yaml")
-	if err := defaults.Setup(); err != nil {
-		t.Fatal(err)
-	}
 	for _, language := range []string{"java", "nodejs", "python"} {
 		t.Run(language, func(t *testing.T) {
 			data, err := os.ReadFile("../samples/beacon-" + language + ".yaml")
@@ -138,27 +137,27 @@ func TestBeaconDeploymentSamples(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			rules := defaults.AdmissionInject.Beacons
-			matched, _ := rules.MatchesAll(deployment.Namespace, deployment.Spec.Template.Labels)
-			if matched != (language == "java") {
-				t.Fatalf("unexpected match against the default Java rule: %t", matched)
+			podLabels := deployment.Spec.Template.Labels
+			if len(podLabels) != 1 || podLabels["app"] == "" || len(deployment.Spec.Template.Annotations) != 0 {
+				t.Fatal("the workload example must use only its existing app label")
 			}
-			if language != "java" {
-				data, err = os.ReadFile("../samples/beacon-" + language + ".json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				var sample config.Configuration
-				if err := json.Unmarshal(data, &sample); err != nil {
-					t.Fatal(err)
-				}
-				if err := sample.Setup(); err != nil {
-					t.Fatal(err)
-				}
-				rules = append(sample.AdmissionInject.Beacons, rules...)
+			if deployment.Spec.Selector == nil || deployment.Spec.Selector.MatchLabels["app"] != podLabels["app"] {
+				t.Fatal("the Deployment must select Pods by their app label")
 			}
-			matched, found := rules.MatchesAll(deployment.Namespace, deployment.Spec.Template.Labels)
-			if !matched || len(found) != 1 || found[0].Language != language {
+
+			data, err = os.ReadFile("../samples/beacon-" + language + ".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sample config.Configuration
+			if err := json.Unmarshal(data, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if err := sample.Setup(); err != nil {
+				t.Fatal(err)
+			}
+			matched, found := sample.AdmissionInject.Beacons.MatchesAll(deployment.Namespace, podLabels)
+			if !matched || len(found) != 1 || found[0].Language != language || found[0].CheckAnnotation {
 				t.Fatalf("example must select only the %s Beacon rule", language)
 			}
 		})

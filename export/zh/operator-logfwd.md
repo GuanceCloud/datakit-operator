@@ -1,8 +1,8 @@
 # DataKit Operator 注入 logfwd
 
-logfwd 用于采集没有写入容器标准输出的文件日志。DataKit Operator 会在目标 Pod 中注入 `datakit-logfwd` Sidecar，并将业务容器的日志目录共享给 Sidecar；Sidecar 再把日志发送到 DataKit `logfwdserver`。
+logfwd 适合由 Sidecar 转发业务容器写到文件的日志。Operator 注入 `datakit-logfwd`，Sidecar 从共享目录读取文件并发往 DataKit 的 `logfwdserver`。要由节点上的 DataKit 直接采集，请用[日志配置注入](operator-logging.md)。
 
-从 v1.7.0 开始，推荐使用 `ClusterLoggingConfig` CRD 集中管理采集配置。Sidecar 默认每 60 秒从 Operator 获取最新配置，更新采集规则时不需要重新创建业务 Pod。
+推荐用 Operator 规则选择哪些 Pod 需要 Sidecar，并用 `ClusterLoggingConfig` 指定采集哪些文件。以下动态配置示例适用于 Operator v1.7.2 及以上版本。
 
 ```mermaid
 sequenceDiagram
@@ -21,16 +21,15 @@ sequenceDiagram
 
 ## 前置条件 {#prerequisites}
 
-- DataKit 已开启 `logfwdserver`，默认监听 `9533` 端口。
+- [安装 DataKit Operator](datakit-operator.md#install)，在 DataKit 上开启 `logfwdserver`。
 - DataKit Service 已开放 `9533`，应用 Pod 能访问 DataKit。
 - 使用动态配置时，集群中已安装 `logging.datakits.io/v1alpha1 ClusterLoggingConfig` CRD，Operator ServiceAccount 具有 `get`、`list`、`watch` 权限。
-- logfwd Sidecar 需要访问业务日志目录。该目录应使用共享 EmptyDir，或由 Operator 根据 `log_volume_paths` 创建并挂载。
 
-旧版用法参见 [v1.6.0 及以前的 logfwd 注入](operator-v1.6.0-logfwd.md)。
+旧部署可参见 [v1.6.x 及更早版本的 logfwd 用法](operator-v1.6.0-logfwd.md)。
 
 ## Operator 配置 {#datakit-operator-inject-logfwd-instructions}
 
-在 `admission_inject_v2.logfwds` 中添加规则：
+在 Operator 的 `admission_inject_v2.logfwds` 中配置规则。默认规则选择 `default` 命名空间。若只想接入其中部分应用，请直接为默认规则增加标签条件。下面的示例选择 `middleware` 命名空间中已有 `app=logging` 标签的 Pod，并共享 `/var/log/app`。接入其他应用时，改规则中的命名空间、标签和日志目录即可。
 
 ```json
 {
@@ -43,7 +42,7 @@ sequenceDiagram
                 "check_annotation": false,
                 "image": "{{.LogfwdImage}}",
                 "envs": {
-                    "LOGFWD_DATAKIT_HOST": "{fieldRef:status.hostIP}",
+                    "LOGFWD_DATAKIT_HOST": "datakit-service.datakit.svc",
                     "LOGFWD_DATAKIT_PORT": "9533",
                     "LOGFWD_DATAKIT_OPERATOR_ENDPOINT": "datakit-operator.datakit.svc:443",
                     "LOGFWD_GLOBAL_SERVICE": "{fieldRef:metadata.labels['app']}",
@@ -52,24 +51,12 @@ sequenceDiagram
                     "LOGFWD_POD_IP": "{fieldRef:status.podIP}"
                 },
                 "log_configs": "",
-                "log_volume_paths": ["/var/log/app"],
-                "resources": {
-                    "requests": {
-                        "cpu": "100m",
-                        "memory": "128Mi"
-                    },
-                    "limits": {
-                        "cpu": "200m",
-                        "memory": "256Mi"
-                    }
-                }
+                "log_volume_paths": ["/var/log/app"]
             }
         ]
     }
 }
 ```
-
-常用字段如下：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -83,13 +70,13 @@ sequenceDiagram
 | `log_volume_paths` | 需要在业务容器和 Sidecar 间共享的日志目录 |
 | `resources` | Sidecar 资源配置；缺失或非法时使用默认值 |
 
-Selector 和 Annotation 的通用规则参见 [DataKit Operator 注入规则](datakit-operator.md#datakit-operator-inject)。logfwd 使用第一条匹配规则。
+Operator 先按配置顺序选第一条匹配命名空间和标签条件的规则。`check_annotation: false` 时自动注入，无需改业务 YAML。设为 `true` 时，该规则还要求 Pod 模板有 `admission.datakit/logfwd.instances`；缺少时跳过注入。要对单个工作负载关闭 logfwd，在 Pod 模板中设置 `admission.datakit/logfwd.enabled: "false"`。
 
 ### 环境变量 {#envs}
 
 | 环境变量 | 说明 |
 | --- | --- |
-| `LOGFWD_DATAKIT_HOST` | DataKit 地址，通常使用节点 IP |
+| `LOGFWD_DATAKIT_HOST` | 业务 Pod 可访问的 DataKit 主机名或 IP，示例使用 Service DNS |
 | `LOGFWD_DATAKIT_PORT` | DataKit `logfwdserver` 端口，默认 `9533` |
 | `LOGFWD_DATAKIT_OPERATOR_ENDPOINT` | Operator 地址，用于动态获取 CRD 配置；省略协议时自动使用 `https://` |
 | `LOGFWD_GLOBAL_SOURCE` | 覆盖所有日志配置的 `source` |
@@ -102,33 +89,19 @@ Selector 和 Annotation 的通用规则参见 [DataKit Operator 注入规则](da
 
 ### 配置来源 {#log-configs}
 
-logfwd 支持三种配置来源：
+根据日志任务的维护位置选择配置来源。
 
-1. 推荐：通过 `LOGFWD_DATAKIT_OPERATOR_ENDPOINT` 动态获取 `ClusterLoggingConfig`。
-1. 在规则的 `log_configs` 中配置静态任务。
-1. 兼容旧版：通过 `admission.datakit/logfwd.instances` Annotation 配置。
-
-`log_configs` 可以为空。只要规则匹配，Operator 仍会注入 Sidecar，使其能够从网络获取 CRD 配置。如果三种来源都没有提供有效配置，Sidecar 会被注入，但没有日志采集任务。
+- **集中管理（推荐）**。在[下面的 `ClusterLoggingConfig`](operator-logfwd.md#crd-config) 中配置文件路径和来源。保留 `LOGFWD_DATAKIT_OPERATOR_ENDPOINT`，将 `log_configs` 留空。Sidecar 每 60 秒拉取配置。
+- **固定任务**。在 Operator 规则的 `log_configs` 中填写 JSON 数组字符串。只用静态配置时，省略动态配置地址。
+- **兼容旧部署**。已有的 `admission.datakit/logfwd.instances` 可继续在 Pod 模板中提供任务。若同时设置了非空 `log_configs`，静态任务使用 `log_configs`。
 
 静态 `log_configs` 示例：
 
 ```json
-[
-    {
-        "type": "file",
-        "source": "app",
-        "service": "checkout",
-        "path": "/var/log/app/*.log",
-        "multiline_match": "^\\d{4}-\\d{2}-\\d{2}",
-        "from_beginning": false,
-        "tags": {
-            "env": "production"
-        }
-    }
-]
+{
+    "log_configs": "[{\"type\":\"file\",\"path\":\"/var/log/app/*.log\",\"source\":\"app\",\"service\":\"checkout\"}]"
+}
 ```
-
-该数组需要作为 JSON 字符串写入 Operator 配置中的 `log_configs`。常用字段包括 `type`、`source`、`path`、`service`、`pipeline`、`storage_index`、`multiline_match`、`from_beginning`、`from_beginning_threshold_size`、`character_encoding` 和 `tags`。
 
 ### 日志目录 {#volume-paths}
 
@@ -145,11 +118,11 @@ logfwd 支持三种配置来源：
 - 如果同一路径使用的不是 EmptyDir，Operator 会记录冲突并跳过该路径。
 - 避免同时配置父目录和子目录，以免产生挂载冲突。
 
-动态 CRD 只能更新采集任务，不能修改已经创建的 Pod 卷。CRD 中新增文件路径前，应确保该目录已经通过 `log_volume_paths` 或业务 Pod 自身的 EmptyDir 共享给 Sidecar。
+CRD 更新已有共享目录中的采集任务后，Sidecar 会自动拉取。若新任务要读取另一个目录，先把该目录加入 `log_volume_paths`，让新 Pod 中的 Sidecar 也能读到它。
 
 ## ClusterLoggingConfig {#crd-config}
 
-下面的资源匹配 `middleware` 命名空间中带有 `app=logging` 标签的 Pod：
+将下面的资源保存为 `app-logs.yaml`，执行 `kubectl apply -f app-logs.yaml`。Operator 规则决定是否注入 Sidecar，这个资源决定 Sidecar 读取哪些文件。例子使用相同的命名空间和标签选择目标 Pod。
 
 ```yaml
 apiVersion: logging.datakits.io/v1alpha1
@@ -162,18 +135,23 @@ spec:
     podLabelSelector: "app=logging"
   podTargetLabels:
     - app
-    - env
   configs:
     - type: file
       source: app
       service: checkout
       path: /var/log/app/*.log
-      multiline_match: "^\\d{4}-\\d{2}-\\d{2}"
-      tags:
-        team: checkout
 ```
 
 Operator 仓库不负责安装该 CRD。完整字段和 CRD 安装方式参见 [Kubernetes 容器日志 CRD 配置](../integrations/container-log-for-k8s-crd.md)。
+
+### 日志写入类别 {#output-categories}
+
+从 Operator v1.10.1 起，可通过 `spec.configs[].output_categories` 指定 logfwd 的日志写入类别。启用前需应用新版 CRD，并将 logfwd Sidecar 和接收端 DataKit 升级到 `2.20.0`。使用自定义注入规则时，更新规则中的 logfwd 镜像后重建业务 Pod。
+
+- 省略该字段或设为 `["logging"]` 时，只写入普通日志。
+- 设为 `["security_logging"]` 时，只写入安全日志。
+- 设为 `["logging", "security_logging"]` 时，同时写入两类日志。
+- 显式空数组 `[]` 会被新版 CRD 拒绝。
 
 ## Deployment 示例 {#inject-logfwd-example}
 
@@ -192,26 +170,21 @@ spec:
     metadata:
       labels:
         app: logging
-      annotations:
-        admission.datakit/logfwd.enabled: "true"
     spec:
       containers:
         - name: app
-          image: nginx:1.25
-          volumeMounts:
-            - name: app-logs
-              mountPath: /var/log/app
-      volumes:
-        - name: app-logs
-          emptyDir: {}
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /var/log/app; while true; do date -u '+%Y-%m-%dT%H:%M:%SZ sample log' >> /var/log/app/app.log; sleep 5; done
 ```
 
-创建后检查：
+先创建示例使用的 `middleware` 命名空间。直接修改 Operator ConfigMap 后重启 Operator，再创建或重建业务 Pod。示例每 5 秒向 `/var/log/app/app.log` 写一条日志。
 
 ```shell
-kubectl -n middleware get pod -l app=logging
-kubectl -n middleware get pod -l app=logging -o yaml
-kubectl logs -n datakit deployment/datakit-operator
+kubectl -n middleware get pods -l app=logging -o custom-columns='POD:.metadata.name,CONTAINERS:.spec.containers[*].name'
+kubectl -n middleware exec deployment/logging-demo -c app -- tail -n 1 /var/log/app/app.log
+kubectl -n middleware logs deployment/logging-demo -c datakit-logfwd
 ```
 
-Pod 应包含 `datakit-logfwd` Sidecar，并共享 `/var/log/app`。如果没有采集到日志，继续检查 DataKit `9533` 端口、`LOGFWD_DATAKIT_OPERATOR_ENDPOINT`、`ClusterLoggingConfig` 匹配结果和 Sidecar 日志。
+确认新 Pod 有 `datakit-logfwd` 容器、应用文件中有 `sample log`，然后在日志页面按 `source=app` 查询该记录。没有数据时，检查 Sidecar 能否连接 DataKit 的 `9533` 端口，以及 `ClusterLoggingConfig` 是否匹配目标 Pod。

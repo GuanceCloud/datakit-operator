@@ -7,6 +7,7 @@ package webhook
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	jsonpatch "github.com/evanphx/json-patch"
@@ -36,6 +37,102 @@ func useWebhookBeaconConfig(t *testing.T) {
 	}}
 	assert.NoError(t, config.Cfg.Setup())
 	t.Cleanup(func() { config.Cfg = original })
+}
+
+func TestDefaultJavaBeaconRequiresVersionAnnotation(t *testing.T) {
+	original := config.Cfg
+	t.Cleanup(func() { config.Cfg = original })
+	data, err := os.ReadFile("../../samples/injection-config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Cfg = &config.Configuration{}
+	if err := json.Unmarshal(data, config.Cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Cfg.Setup(); err != nil {
+		t.Fatal(err)
+	}
+
+	const versionKey = "admission.datakit/beacon-java-lib.version"
+	for _, tc := range []struct {
+		name        string
+		namespace   string
+		labels      map[string]string
+		annotations map[string]string
+		wantBeacon  bool
+	}{
+		{"no opt-in", "default", nil, nil, false},
+		{"old label only", "default", map[string]string{"admission.datakit/beacon-language": "java"}, nil, false},
+		{"enabled switch only", "default", nil, map[string]string{"admission.datakit/beacon.enabled": "true"}, false},
+		{"Java version without labels", "default", nil, map[string]string{versionKey: "test-version"}, true},
+		{"other language", "default", nil, map[string]string{"admission.datakit/beacon-python-lib.version": "test-version"}, false},
+		{"other namespace", "nondefault", nil, map[string]string{versionKey: "test-version"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := corev1.Pod{}
+			pod.Name, pod.Namespace = "orders", tc.namespace
+			pod.Labels, pod.Annotations = tc.labels, tc.annotations
+			pod.Spec.Containers = []corev1.Container{{Name: "app", Image: "orders:test"}}
+			raw, err := json.Marshal(pod)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := podAdmissionRequest(raw, admissionv1.Create)
+			req.Namespace = tc.namespace
+			ops, err := mutateRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantBeacon {
+				assert.JSONEq(t, "[]", string(ops))
+				return
+			}
+			patch, err := jsonpatch.DecodePatch(ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := patch.Apply(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(updated, &pod); err != nil {
+				t.Fatal(err)
+			}
+			if !assert.Len(t, pod.Spec.InitContainers, 1) {
+				return
+			}
+			assert.Equal(t, "datakit-beacon-lib-init", pod.Spec.InitContainers[0].Name)
+			assert.Equal(t, "ghcr.io/beacon-observability/beacon-java:test-version", pod.Spec.InitContainers[0].Image)
+		})
+	}
+}
+
+func TestSavedBeaconLabelRuleStillInjectsWithoutAnnotation(t *testing.T) {
+	original := config.Cfg
+	t.Cleanup(func() { config.Cfg = original })
+	config.Cfg = &config.Configuration{}
+	rawConfig := []byte(`{"admission_inject_v2":{"beacons":[{
+		"language":"java",
+		"namespace_selectors":["^default$"],
+		"label_selectors":["admission.datakit/beacon-language=java"],
+		"check_annotation":false,
+		"image":"example.com/beacon-java:saved"
+	}]}}`)
+	if err := json.Unmarshal(rawConfig, config.Cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Cfg.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	rawPod := []byte(`{"metadata":{"name":"orders","labels":{"admission.datakit/beacon-language":"java"}},
+		"spec":{"containers":[{"name":"app","image":"orders:test"}]}}`)
+	patch, err := mutateRequest(podAdmissionRequest(rawPod, admissionv1.Create))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Contains(t, string(patch), "datakit-beacon-lib-init")
+	assert.Contains(t, string(patch), "example.com/beacon-java:saved")
 }
 
 func TestBeaconAdmissionPatchAndReinvocation(t *testing.T) {

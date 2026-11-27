@@ -33,7 +33,7 @@ func TestBeaconPythonAdmission(t *testing.T) {
 	}
 	pod := corev1.Pod{}
 	pod.Name, pod.Namespace = "test", "default"
-	pod.Labels = map[string]string{"admission.datakit/beacon-language": "python", "app": "demo"}
+	pod.Labels = map[string]string{"app": "beacon-python-demo"}
 	pod.Spec.Containers = []corev1.Container{{Name: "app", Image: "demo", Command: []string{"python"}, Args: []string{"app.py"}, Env: []corev1.EnvVar{{Name: "PYTHONPATH", Value: "/app/modules:/app/extra"}}}}
 	patchPod := func(p *corev1.Pod) ([]byte, []byte) {
 		t.Helper()

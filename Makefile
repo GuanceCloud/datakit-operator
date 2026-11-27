@@ -2,7 +2,7 @@ default: local
 
 .PHONY: check_rc_metadata docs_lint pub_rc_image
 
-VERSION=v1.10.0
+VERSION=v1.10.1
 override RC_BASE_VERSION := $(VERSION)
 override RC_DATE := $(shell TZ=Asia/Shanghai date +%Y%m%d)
 override RC_VERSION := $(RC_BASE_VERSION)-rc-$(RC_DATE)
@@ -155,9 +155,8 @@ check_rc_metadata:
 		echo "failed to generate sha-<12 character commit> tag, got $(SHA_VERSION)" >&2; \
 		exit 1; \
 	fi
-	@changelog_version="$(patsubst v%,%,$(RC_BASE_VERSION))"; \
-	if ! grep -Fq "## [$$changelog_version]" CHANGELOG.md; then \
-		echo "CHANGELOG.md must contain ## [$$changelog_version]" >&2; \
+	@if ! awk -v version="$(RC_BASE_VERSION)" '$$1 == "###" && $$2 == version { found = 1 } END { exit !found }' CHANGELOG.md; then \
+		echo "CHANGELOG.md must contain a release heading for $(RC_BASE_VERSION)" >&2; \
 		exit 1; \
 	fi
 

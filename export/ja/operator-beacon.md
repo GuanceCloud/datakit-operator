@@ -1,20 +1,59 @@
 # DataKit Operator による Beacon の注入
 
-Beacon は DataKit Operator の推奨エージェントです。デプロイテンプレートの Java ルールはイメージ `{{.BeaconJavaImage}}` を使用し、`default` 名前空間で `admission.datakit/beacon-language=java` ラベルを持つ Pod のみに一致します。Node.js、Python、OpenTelemetry、DDTrace にはそれぞれルールを追加してください。
+DataKit Operator は Pod の作成時に Java、Node.js、Python アプリへ Beacon を注入できます。配布テンプレートに含まれるデフォルトルールは Java 用です。
 
-## クイックスタート {#beacon-prerequisites}
+## 使用前の準備 {#beacon-prerequisites}
 
-1. [DataKit Operator をインストール](datakit-operator.md#install)し、[DataKit OpenTelemetry コレクターを有効化](operator-otel.md#enable-datakit-otel)します。アプリケーション Pod から DataKit Service に接続できることを確認してください。
-1. 言語に対応する Pod ラベルと、サービス名に使用する `app` ラベルを設定します。既定の Java ルールを使うか、対象のワークロード用のルールを追加してください。
-1. ConfigMap を直接編集した場合は Operator を再起動します。アプリケーション Pod を再作成し、エージェントが対応するリクエストを送信して `OTEL_SERVICE_NAME` でトレースを検索します。
+[DataKit Operator をインストール](datakit-operator.md#install)し、[DataKit の OpenTelemetry コレクターを有効化](operator-otel.md#enable-datakit-otel)します。アプリの Pod から DataKit Service に接続できることを確認してください。
 
-Java ランタイムの互換性は使用する [Beacon リリース](https://github.com/beacon-observability/beacon-java/releases){:target="_blank"}を確認してください。ルールは Pod の通常の全コンテナに適用されます。言語ごとに対象のワークロードを選んでください。
+## 注入方式を選ぶ {#beacon-injection-modes}
 
-デフォルトの Java イメージは digest を固定し、`IfNotPresent` で取得します。ノードから `ghcr.io` にアクセスできない場合は、同じイメージをあらかじめノードに配置するか、アクセス可能なレジストリにミラーしてルールの `image` を更新してください。
+Operator の YAML の `admission_inject_v2.beacons` で対象を選びます。`namespace_selectors` は名前空間、`label_selectors` は Pod の既存ラベルを照合します。少なくとも一方を指定します。指定した各リストで 1 件以上の一致が必要です。詳細は[セレクターの書き方](datakit-operator.md#selectors-injection)を参照してください。
 
-## ルール設定 {#beacon-config}
+| 用途 | Operator のルール | ワークロード側の設定 |
+| --- | --- | --- |
+| [運用側で一括注入](operator-beacon.md#beacon-config) | `check_annotation: false`（フィールドのデフォルト）とし、`image` でバージョンを指定します。 | ワークロードの YAML は変更不要です。Pod にバージョンアノテーションがあっても、ルールのイメージが使われます。 |
+| [ワークロードごとに有効化](operator-beacon.md#beacon-options) | 同じルールでセレクターを維持し、`check_annotation: true` にします。 | 対象 Deployment の `spec.template.metadata.annotations` に言語別のバージョンアノテーションを設定します。既存の値もそのまま使えます。セレクターの対象外の Pod は、アノテーションを追加してもこのルールに一致しません。 |
 
-次のルールはすべての名前空間で Java ラベル付きの Pod に Beacon を注入します。`admission_inject_v2.beacons` に追加してください。
+## バージョンアノテーションで Beacon を有効にする {#beacon-options}
+
+配布テンプレートの Java ルールは `namespace_selectors: ["^default$"]` と `check_annotation: true` を指定し、ラベル条件はありません。`default` で Beacon を有効にする Java Deployment の Pod テンプレートに次の設定を追加し、Pod を再作成します。
+
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datakit/beacon-java-lib.version: "1.3.4"
+```
+
+カスタムルールでも言語別のキーは同じです。空でないバージョン値は `image` のタグを置き換え、元のダイジェストを削除します。ダイジェストを固定するには `check_annotation: false` を使います。
+
+| 言語 | バージョン Annotation |
+| --- | --- |
+| Java | `admission.datakit/beacon-java-lib.version` |
+| Node.js | `admission.datakit/beacon-nodejs-lib.version` |
+| Python | `admission.datakit/beacon-python-lib.version` |
+
+特定のワークロードで Beacon を無効にするには、Pod テンプレートに `admission.datakit/beacon.enabled: "false"` を設定します。`"true"` でもセレクターとルールが要求するバージョンアノテーションの条件は適用されます。すべてのトレーシングプローブを無効にするには `admission.datakit/tracing.enabled: "false"` を設定します。
+
+## 対応ランタイムとイメージ {#beacon-language-support}
+
+以下は設定例で使用する注入イメージです。各言語のバージョン一覧は GHCR を参照してください。 [Java](https://github.com/beacon-observability/beacon-java/pkgs/container/beacon-java){:target="_blank"} · [Node.js](https://github.com/beacon-observability/beacon-nodejs/pkgs/container/beacon-nodejs){:target="_blank"} · [Python](https://github.com/beacon-observability/beacon-python/pkgs/container/beacon-python){:target="_blank"}
+
+| 言語 | アプリケーションのランタイム | 注入イメージ |
+| --- | --- | --- |
+| Java | JDK 8、11、17、21、25、26 · Linux amd64/arm64 | `{{.BeaconJavaImage}}` |
+| Node.js | Node.js 24 · Debian Bookworm (glibc) · Linux amd64/arm64 | `{{.BeaconNodeJSImage}}` |
+| Python | GIL を有効にした標準の CPython 3.13 · Debian Bookworm (glibc) · Linux amd64/arm64 | `{{.BeaconPythonImage}}` |
+
+検証済みの JDK バージョンとイメージのアーキテクチャは [Beacon Java 1.3.4 のリリースノート](https://github.com/beacon-observability/beacon-java/releases/tag/v1.3.4){:target="_blank"}を参照してください。
+
+配布テンプレートの Java イメージはダイジェストで固定され、プルポリシーは `IfNotPresent` です。ノードから `ghcr.io` に接続できない場合は、イメージを事前に読み込むか、利用可能なレジストリに複製してルールの `image` を更新します。
+
+## 既存のラベルで自動注入する {#beacon-config}
+
+Operator の `admission_inject_v2.beacons` に既存の順序を維持して言語別のルールを追加します。次の例は `default` 名前空間と既存の `app` ラベルで Pod を選びます。実際のワークロードに合わせて条件を変更してください。ConfigMap を直接編集した場合は Operator を再起動し、対象の Pod を再作成します。
 
 ```json
 {
@@ -23,12 +62,8 @@ Java ランタイムの互換性は使用する [Beacon リリース](https://gi
             {
                 "name": "beacon-java",
                 "language": "java",
-                "namespace_selectors": [
-                    "*"
-                ],
-                "label_selectors": [
-                    "admission.datakit/beacon-language=java"
-                ],
+                "namespace_selectors": ["^default$"],
+                "label_selectors": ["app=beacon-java-demo"],
                 "check_annotation": false,
                 "image": "{{.BeaconJavaImage}}",
                 "image_pull_policy": "IfNotPresent",
@@ -45,17 +80,67 @@ Java ランタイムの互換性は使用する [Beacon リリース](https://gi
                     "OTEL_PROFILING_ENABLED": "false",
                     "BEACON_SECURITY_ENABLED": "false"
                 }
+            },
+            {
+                "name": "beacon-nodejs",
+                "language": "nodejs",
+                "namespace_selectors": ["^default$"],
+                "label_selectors": ["app=beacon-nodejs-demo"],
+                "image": "{{.BeaconNodeJSImage}}",
+                "image_pull_policy": "IfNotPresent",
+                "envs": {
+                    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
+                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
+                }
+            },
+            {
+                "name": "beacon-python",
+                "language": "python",
+                "namespace_selectors": ["^default$"],
+                "label_selectors": ["app=beacon-python-demo"],
+                "image": "{{.BeaconPythonImage}}",
+                "image_pull_policy": "IfNotPresent",
+                "envs": {
+                    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
+                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
+                }
             }
         ]
     }
 }
 ```
 
-HTTP/protobuf のベースアドレスには `/otel` が必要です。`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` などのシグナル別変数には、`http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces` のような完全なパスを指定します。シグナル別変数がベースアドレスより優先されます。
+HTTP/Protobuf のベースアドレスには `/otel` が必要です。`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` などのシグナル別変数には、`http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces` のような完全なパスを指定します。シグナル別変数がベースアドレスより優先されます。
 
-## Java アプリケーションのデプロイ {#beacon-deployment}
+### ルールのフィールド {#beacon-rule-fields}
 
-イメージを Java アプリケーションのイメージに置き換えてください。この Deployment は既定の Java ルールと上記のラベルルールの両方に一致します。
+| フィールド | 説明 |
+| --- | --- |
+| `name` | ルール名。ログでの特定に使用するため、設定を推奨します |
+| `language` | 必須。`java`、`python`、または `nodejs` を指定できます |
+| `namespace_selectors` | Namespace の正規表現配列 |
+| `label_selectors` | Pod Label Selector の配列 |
+| `check_annotation` | 対応する言語のバージョン Annotation を Pod に要求するかどうか。デフォルトは `false` |
+| `image` | 必須。アプリケーションのランタイムと互換性のある Beacon 注入イメージを指定します。 |
+| `image_pull_policy` | 任意。`Always`、`IfNotPresent`、`Never`。未指定または不正な値は `Always` を使用します。[イメージの pull ポリシー](datakit-operator.md#image-pull-policy)を参照してください |
+| `envs` | すべての通常のアプリケーションコンテナに注入する環境変数 |
+| `resources` | init Container のリソース設定。未指定または無効な場合はデフォルト値を使用します |
+
+### OTel、DDTrace との関係 {#beacon-probe-selection}
+
+1 つの Pod に注入するトレーシングプローブは最大 1 種類で、Beacon → OTel → DDTrace の順に確認します。条件を満たすルールがない場合にのみ次のプローブに進みます。一部のアプリで OTel や DDTrace を使う場合は、Beacon ルールの範囲を絞るか、それらの Pod テンプレートで Beacon を無効にします。
+
+同じプローブに複数のルールがある場合、Pod がセレクターとアノテーションの条件を満たす最初のルールを設定順に使います。
+
+### Java のオプション機能 {#beacon-signals}
+
+デフォルトではトレースのみを送信します。メトリクス、ログ、プロファイル、セキュリティ機能を有効にするには [Beacon Java ガイド](../beacon/java.md)を参照してください。DataKit にプロファイルを送るには、DataKit の Profile コレクターを有効にし、`OTEL_PROFILING_EXPORTER=datakit` と `OTEL_PROFILING_ENDPOINT` を設定します。
+
+## Deployment の例 {#beacon-deployment}
+
+この Deployment は `app=beacon-java-demo` で先ほどの Java ルールに一致します。実行時は自分の Java アプリのイメージを指定してください。
 
 ```yaml
 apiVersion: apps/v1
@@ -72,126 +157,13 @@ spec:
     metadata:
       labels:
         app: beacon-java-demo
-        admission.datakit/beacon-language: java
-      annotations:
-        admission.datakit/beacon.enabled: "true"
-        admission.datakit/otel.enabled: "false"
-        admission.datakit/ddtrace.enabled: "false"
     spec:
       containers:
         - name: app
           image: registry.example.com/apps/java-demo:1.0.0
 ```
 
-## Node.js のトレース {#beacon-nodejs}
-
-Linux amd64 または arm64 の Debian Bookworm（glibc）で Node.js 24 を使用してください。Operator は次のプリロードを `NODE_OPTIONS` に追加します。
-
-```text
---import=/beacon-auto-instrumentation-nodejs/node_modules/@beacon-observability/nodejs/register.mjs
-```
-
-`admission_inject_v2.beacons` にルールを追加し、Pod テンプレートに `admission.datakit/beacon-language: nodejs` を設定してください。
-
-```json
-{
-  "name": "beacon-nodejs",
-  "language": "nodejs",
-  "namespace_selectors": [
-    "*"
-  ],
-  "label_selectors": [
-    "admission.datakit/beacon-language=nodejs"
-  ],
-  "image": "ghcr.io/beacon-observability/beacon-nodejs:2.0.2@sha256:f9aeac2c291361db7696f6dd154f26b9dd6c2231bc6bbdc4ed20ef484c241f3e",
-  "image_pull_policy": "IfNotPresent",
-  "envs": {
-    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
-    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
-  }
-}
-```
-
-[Beacon Node.js ガイド](../beacon/nodejs.md)
-
-## Python のトレース {#beacon-python}
-
-Linux amd64 または arm64 の Debian Bookworm（glibc）で標準 GIL 版 CPython 3.13 を使用してください。Operator は `PYTHONPATH` を通じて `sitecustomize.py` を読み込みます。イメージには requests の計装が含まれます。
-
-`admission_inject_v2.beacons` にルールを追加し、Pod テンプレートに `admission.datakit/beacon-language: python` を設定してください。インタープリターの site と環境変数の処理を有効にします。同梱パッケージはアプリケーションの既定の site-packages より先に参照されます。独自の `sitecustomize.py` や依存関係の競合がある Pod では tracing 注入を無効にしてください。
-
-```json
-{
-  "name": "beacon-python",
-  "language": "python",
-  "namespace_selectors": [
-    "*"
-  ],
-  "label_selectors": [
-    "admission.datakit/beacon-language=python"
-  ],
-  "image": "ghcr.io/beacon-observability/beacon-python:1.2.4@sha256:330cdcc062381af47668337fbdc56bec5a6211e77cea85fed6d91a1ebe280808",
-  "image_pull_policy": "IfNotPresent",
-  "envs": {
-    "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
-    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
-  }
-}
-```
-
-[Beacon Python ガイド](../beacon/python.md)
-
-## 注入とエージェントの選択 {#beacon-injection}
-
-優先順位、相互排他、スイッチは[注入ルール](datakit-operator.md#datakit-operator-inject)を参照してください。
-
-Pod に tracing 用の init Container、専用ボリューム、マウントのいずれかがあれば、Operator は既存のエージェントを維持し、Webhook の再呼び出し時も Beacon の注入をスキップします。エージェント構成の変更を適用するには Pod を再作成してください。
-
-ルールの環境変数は設定順に追加され、アプリケーションで明示的に宣言された同名の `env` が優先されます。デフォルトではトレースを OTLP で送信し、Metric、Log、Profile、Security は無効です。
-
-`JAVA_TOOL_OPTIONS`、`NODE_OPTIONS`、`PYTHONPATH` のうち対象の変数が `envFrom` から取得される可能性があり、明示的な宣言がなければ、Beacon は Pod への注入をスキップします。注入する場合はコンテナの `env` に対象の変数を宣言し、元の値を維持してください。
-
-### Java の起動オプション {#beacon-java-startup}
-
-Operator は `datakit-beacon-lib-init` を追加し、イメージ内の `/javaagent.jar` を EmptyDir `datakit-beacon-auto-instrument` にコピーします。アプリケーションコンテナには `/beacon-auto-instrumentation-java` を読み取り専用でマウントし、`JAVA_TOOL_OPTIONS` に `-javaagent:/beacon-auto-instrumentation-java/javaagent.jar` を追加します。
-
-Java では、すべてのアプリケーションコンテナの `command`、`args`、`JAVA_TOOL_OPTIONS`、`JDK_JAVA_OPTIONS`、`_JAVA_OPTIONS` を確認します。起動引数内の `$(VAR)` を宣言順に解決し、元の構成を維持します。いずれかのコンテナがすでに APM エージェントを読み込む場合や、識別できない `-javaagent` を使う場合は、Pod 全体の tracing 注入をスキップします。JVM オプション変数が重複している場合、値が `valueFrom` から取得される場合、参照を解決できない場合も同様です。識別できた JaCoCo は APM エージェントと併用できます。
-
-Operator が確認できるのは Pod に明示された起動オプションです。JVM の `@file` または `envFrom` の設定を通じて既存のエージェントを読み込む場合は、`admission.datakit/tracing.enabled: "false"` を設定してください。
-
-## スイッチ、バージョンと権限 {#beacon-options}
-
-`admission.datakit/beacon.enabled: "false"` は Beacon を無効にします。`check_annotation: true` の場合、Pod に `admission.datakit/beacon-<language>-lib.version` を設定します。`<language>` は `java`、`nodejs`、`python` のいずれかです。その値でイメージ tag を置き換え、元の digest を除去します。tag の例は `1.3.4` です。digest を固定する場合は `check_annotation: false` を維持してください。
-
-追加される init Container のデフォルト UID/GID は `65532` です。`runAsNonRoot`、読み取り専用ルートファイルシステム、権限昇格の禁止、すべての capabilities の削除を設定します。Pod に非ゼロの UID が明示されている場合はその UID を使用し、GID が明示されている場合はその GID を使用します。Pod の既存 seccomp 設定を継承し、未設定の場合は `RuntimeDefault` を使用します。アプリケーションコンテナの権限や Pod の `fsGroup` は変更しません。カスタムエージェントイメージでは対象言語のディレクトリ構成を維持し、init コンテナがエージェントファイルを読み取って EmptyDir に書き込めるようにしてください。
-
-### 読み取り専用のルートファイルシステム {#beacon-writable-tmp}
-
-Beacon Java 1.3.4 は起動時に一時ディレクトリに組み込み拡張機能を展開します。アプリケーションコンテナで `readOnlyRootFilesystem: true` を設定し、`/tmp` に書き込めない場合、JVM ログに `Failed to open embedded extensions` が出力されます。その場合でも基本的なトレースは送信されることがあります。既存の書き込み可能な一時ディレクトリを使用するか、次の例のように `app` コンテナに書き込み可能な `emptyDir` をマウントしてください。
-
-```yaml
-spec:
-  template:
-    spec:
-      volumes:
-        - name: java-tmp
-          emptyDir: {}
-      containers:
-        - name: app
-          volumeMounts:
-            - name: java-tmp
-              mountPath: /tmp
-```
-
-## Java のオプション機能 {#beacon-signals}
-
-Metric、Log、Profile、Security はルールまたはアプリケーションの環境変数で明示的に有効にします。Security には `OTEL_LOGS_EXPORTER=otlp` が必要です。Profile には JFR 対応ランタイム、DataKit Profile コレクター、専用の `OTEL_PROFILING_ENDPOINT` が必要です。この機能で profiler sidecar が自動追加されることはありません。オプション機能の互換性は対応する Beacon リリースに従います。
-
-ランタイム要件、シグナル設定、エクスポーターの設定は [Beacon Java ガイド](../beacon/java.md)を参照してください。Profile を DataKit に送信するには `OTEL_PROFILING_EXPORTER=datakit` も設定します。
-
-## Java の注入とトレースの確認 {#beacon-verify}
+## 注入とトレースの確認 {#beacon-verify}
 
 サンプルの Deployment が準備できたら、init コンテナの終了コードと JVM オプションを確認します。終了コードは `0` で、元の JVM オプションに `-javaagent:/beacon-auto-instrumentation-java/javaagent.jar` が 1 回だけ追加されます。
 
@@ -203,6 +175,46 @@ kubectl -n default get pod "$pod" -o jsonpath='{.spec.containers[?(@.name=="app"
 kubectl -n default logs "$pod" -c app
 ```
 
+Node.js ではアプリケーションコンテナの `NODE_OPTIONS` に `register.mjs` のプリロード指定があることを確認します。Python では `PYTHONPATH` のエージェントディレクトリと `OTEL_PYTHON_DISTRO=beacon` を確認します。計装対象のリクエストを送り、`app` ラベルの値をサービス名としてトレースを検索してください。Java の例では `beacon-java-demo` です。
+
 注入されない場合や init コンテナが失敗する場合は[共通のトラブルシューティング](datakit-operator.md#debug)を参照してください。 注入済みでもトレースが届かない場合は、DataKit コレクター、OTLP アドレス、既存の `OTEL_*` または JVM の `-D` 引数を確認してください。ロールバックする場合は Beacon ルールを無効にするか `admission.datakit/beacon.enabled: "false"` を設定し、Pod を再作成します。
+
+### init コンテナの権限 {#beacon-init-permissions}
+
+Beacon の init コンテナは非 root ユーザー（デフォルトの UID/GID は `65532`）で動作します。カスタムイメージでは、そのユーザーにプローブファイルの読み取り権限が必要です。
+
+### 読み取り専用のルートファイルシステム {#beacon-writable-tmp}
+
+読み取り専用のルートファイルシステムで Beacon Java 1.3.4 が `Failed to open embedded extensions` を出す場合は、Java コンテナに書き込み可能な一時ディレクトリを用意します。たとえば `/tmp` に `emptyDir` をマウントします。
+
+## よくある質問（FAQ） {#beacon-faq}
+
+### Pod 作成時にどのように注入されますか？ {#beacon-injection}
+
+Operator は init コンテナ `datakit-beacon-lib-init` を追加し、選択した言語のエージェントを `datakit-beacon-auto-instrument` EmptyDir にコピーします。アプリケーションコンテナはこのボリュームを読み取り専用でマウントし、プロセスの起動時にエージェントをロードします。
+
+ルールの `language` と `envs` は Pod 内のすべての通常のアプリコンテナに適用されます。アプリコンテナで明示した同名の環境変数が優先されます。既存のプローブや起動オプションが原因で注入がスキップされた場合は、Operator のログで理由を確認します。
+
+### Java コンテナにはどのような変更がありますか？ {#beacon-java-startup}
+
+Java コンテナは `/beacon-auto-instrumentation-java` にボリュームをマウントします。Operator はイメージ内の `/javaagent.jar` をボリュームにコピーし、`JAVA_TOOL_OPTIONS` に `-javaagent:/beacon-auto-instrumentation-java/javaagent.jar` を追加します。
+
+アプリがすでに APM エージェントを手動で読み込んでいる場合は、Pod テンプレートに `admission.datakit/tracing.enabled: "false"` を設定してトレーシングの自動注入を無効にします。
+
+### Node.js コンテナにはどのような変更がありますか？ {#beacon-nodejs}
+
+Node.js コンテナは `/beacon-auto-instrumentation-nodejs` に共有ボリュームをマウントします。Operator は `NODE_OPTIONS` に次のプリロードオプションを追加します。
+
+```text
+--import=/beacon-auto-instrumentation-nodejs/node_modules/@beacon-observability/nodejs/register.mjs
+```
+
+[Beacon Node.js ガイド](../beacon/nodejs.md)
+
+### Python コンテナにはどのような変更がありますか？ {#beacon-python}
+
+Operator は `PYTHONPATH` 経由で `sitecustomize.py` を読み込み、`OTEL_PYTHON_DISTRO` と `OTEL_PYTHON_CONFIGURATOR` に `beacon` を設定します。起動時に Python が `site` モジュールと環境変数を読み込めるようにしてください。
+
+[Beacon Python ガイド](../beacon/python.md)
 
 :material-bullhorn-outline: DDTrace は Datadog が開始し、オープンソースとして公開したトレーシングプロジェクトです。著作権は Datadog およびその他の貢献者に帰属します。<<<custom_key.brand_name>>> は DDTrace のデータ受信をサポートしています。DDTrace の使用には、該当プロジェクトのオープンソースライセンスが適用されます。

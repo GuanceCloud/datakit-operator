@@ -1,8 +1,8 @@
-# v1.6.0 以前の logfwd の使用方法
+# v1.6.x 以前の logfwd の使用方法
 
-このページは既存デプロイの保守のみを対象としています。DataKit Operator v1.7.0 以降では[現行の logfwd 注入方式](operator-logfwd.md)を使用し、Annotation による静的設定を新たに追加しないでください。
+このページは旧方式の `instances` アノテーションを使う環境向けです。現行版では [logfwd の導入手順](operator-logfwd.md)を参照してください。
 
-旧バージョンでは、`admission.datakit/logfwd.instances` Annotation で Sidecar を有効にすると同時に収集タスクを指定します。Annotation は Deployment の `.spec.template.metadata.annotations` に追加し、値には JSON 配列文字列を指定します。
+DataKit の `logfwdserver` を有効にし、Pod から `datakit_addr` の `9533` ポートに接続できることを確認します。Deployment の `spec.template.metadata.annotations` に `admission.datakit/logfwd.instances` を設定します。このアノテーションでサイドカーを有効にし、収集タスクを JSON 配列の文字列として渡します。
 
 ```json
 [
@@ -73,4 +73,4 @@ spec:
 kubectl get pod -l app=logging-demo -o jsonpath='{.items[0].spec.containers[*].name}'
 ```
 
-結果に `datakit-logfwd` が含まれている必要があります。旧版の Operator、YAML、および logfwd イメージは対応する組み合わせで使用してください。アップグレード時には、現行の CRD 設定方式へ同時に移行してください。
+コンテナ一覧に `datakit-logfwd` があることを確認し、ログ画面で `source=app` を検索します。アノテーションを変更したら Pod を再作成します。

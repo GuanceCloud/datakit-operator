@@ -5,10 +5,10 @@
         "name": "beacon-python",
         "language": "python",
         "namespace_selectors": [
-          "*"
+          "^default$"
         ],
         "label_selectors": [
-          "admission.datakit/beacon-language=python"
+          "app=beacon-python-demo"
         ],
         "image": "ghcr.io/beacon-observability/beacon-python:1.2.4@sha256:330cdcc062381af47668337fbdc56bec5a6211e77cea85fed6d91a1ebe280808",
         "image_pull_policy": "IfNotPresent",
