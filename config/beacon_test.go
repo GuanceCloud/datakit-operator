@@ -18,7 +18,12 @@ func TestBeaconConfiguration(t *testing.T) {
 		"name":"beacon-java", "language":"java",
 		"namespace_selectors":["production"], "label_selectors":["app=checkout"],
 		"check_annotation":true, "image":"beacon:1.3.4", "image_pull_policy":"IfNotPresent",
-		"envs":{"POD_NAME":"{fieldRef:metadata.name}","OTEL_RESOURCE_ATTRIBUTES":"k8s.pod.name=$(POD_NAME)"}
+		"envs":{
+			"POD_NAME":"{fieldRef:metadata.name}",
+			"POD_NAMESPACE":"{fieldRef:metadata.namespace}",
+			"NODE_NAME":"{fieldRef:spec.nodeName}",
+			"OTEL_RESOURCE_ATTRIBUTES":"pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)"
+		}
 	}]}, "admission_inject":{"ddtrace":{"images":{"java":"legacy:1"}}}}`
 	if !assert.NoError(t, parseConfig(raw, &cfg)) || !assert.Len(t, cfg.AdmissionInject.Beacons, 2) {
 		return
@@ -29,7 +34,12 @@ func TestBeaconConfiguration(t *testing.T) {
 	assert.Equal(t, "beacon:1.3.4", rule.Image)
 	assert.Equal(t, corev1.PullIfNotPresent, rule.ImagePullPolicy.Value())
 	assert.Equal(t, "100m", rule.Resources.Requests.CPU)
-	assert.Equal(t, Envs{{Key: "POD_NAME", Value: "{fieldRef:metadata.name}"}, {Key: "OTEL_RESOURCE_ATTRIBUTES", Value: "k8s.pod.name=$(POD_NAME)"}}, rule.Envs)
+	assert.Equal(t, Envs{
+		{Key: "POD_NAME", Value: "{fieldRef:metadata.name}"},
+		{Key: "POD_NAMESPACE", Value: "{fieldRef:metadata.namespace}"},
+		{Key: "NODE_NAME", Value: "{fieldRef:spec.nodeName}"},
+		{Key: "OTEL_RESOURCE_ATTRIBUTES", Value: "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)"},
+	}, rule.Envs)
 	matched, rules := cfg.AdmissionInject.Beacons.MatchesAll("production", map[string]string{"app": "checkout"})
 	assert.True(t, matched)
 	assert.Equal(t, []*BeaconRule{rule}, rules)

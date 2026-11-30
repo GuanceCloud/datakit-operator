@@ -70,8 +70,9 @@ Java 的 JDK 测试矩阵和镜像架构见 [Beacon Java 1.3.4 发布说明](htt
                 "envs": {
                     "POD_NAME": "{fieldRef:metadata.name}",
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_TRACES_EXPORTER": "otlp",
@@ -89,7 +90,11 @@ Java 的 JDK 测试矩阵和镜像架构见 [Beacon Java 1.3.4 发布说明](htt
                 "image": "{{.BeaconNodeJSImage}}",
                 "image_pull_policy": "IfNotPresent",
                 "envs": {
+                    "POD_NAME": "{fieldRef:metadata.name}",
+                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
                 }
@@ -102,7 +107,11 @@ Java 的 JDK 测试矩阵和镜像架构见 [Beacon Java 1.3.4 发布说明](htt
                 "image": "{{.BeaconPythonImage}}",
                 "image_pull_policy": "IfNotPresent",
                 "envs": {
+                    "POD_NAME": "{fieldRef:metadata.name}",
+                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
                 }
@@ -111,6 +120,8 @@ Java 的 JDK 测试矩阵和镜像架构见 [Beacon Java 1.3.4 发布说明](htt
     }
 }
 ```
+
+这三个标签与 DDTrace 一致。可以用 `pod_name` 和 `pod_namespace` 查找 Pod，用 `host` 查找它所在的 Kubernetes 节点。
 
 HTTP/Protobuf 基础地址必须保留 `/otel`；设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 等信号专用变量时，须填写完整路径，例如 `http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces`。信号专用变量优先于基础地址。
 

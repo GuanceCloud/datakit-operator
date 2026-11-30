@@ -13,7 +13,11 @@
         "image": "ghcr.io/beacon-observability/beacon-python:1.2.4@sha256:330cdcc062381af47668337fbdc56bec5a6211e77cea85fed6d91a1ebe280808",
         "image_pull_policy": "IfNotPresent",
         "envs": {
+          "POD_NAME": "{fieldRef:metadata.name}",
+          "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+          "NODE_NAME": "{fieldRef:spec.nodeName}",
           "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+          "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
           "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
           "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
         }

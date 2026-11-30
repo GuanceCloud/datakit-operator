@@ -66,7 +66,7 @@ Node.js 不支持 ESM、bundler 或自定义 loader。Operator 不检测运行�
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
                     "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_TRACES_EXPORTER": "otlp",
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
@@ -90,6 +90,8 @@ Node.js 不支持 ESM、bundler 或自定义 loader。Operator 不检测运行�
     }
 }
 ```
+
+这三个标签与 DDTrace 一致。可以用 `pod_name` 和 `pod_namespace` 查找 Pod，用 `host` 查找它所在的 Kubernetes 节点。
 
 接入 Python 或 Node.js 时，复制这条规则，修改 `name` 和选择条件，将 `language` 改为 `python` 或 `nodejs`，并从[镜像表](operator-otel.md#otel-language-support)选择对应的 `image`。三种语言共用相同的导出配置。保留环境变量顺序，`OTEL_RESOURCE_ATTRIBUTES` 引用的变量必须先定义。
 

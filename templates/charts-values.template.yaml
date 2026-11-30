@@ -55,7 +55,7 @@ configmap:
                         "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
                         "NODE_NAME": "{fieldRef:spec.nodeName}",
                         "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                        "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
+                        "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
                         "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                         "OTEL_TRACES_EXPORTER": "otlp",

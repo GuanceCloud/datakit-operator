@@ -66,7 +66,7 @@ Operator의 `admission_inject_v2.otels`에 기존 순서를 유지하며 규칙�
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
                     "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_TRACES_EXPORTER": "otlp",
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
@@ -90,6 +90,8 @@ Operator의 `admission_inject_v2.otels`에 기존 순서를 유지하며 규칙�
     }
 }
 ```
+
+이 태그는 DDTrace와 같습니다. `pod_name`과 `pod_namespace`로 Pod를 찾고, `host`로 해당 Pod가 실행되는 Kubernetes 노드를 찾을 수 있습니다.
 
 Python이나 Node.js에는 이 규칙을 복사하여 `name`과 선택 조건을 바꾸고 `language`를 `python` 또는 `nodejs`로 설정한 뒤 [이미지 표](operator-otel.md#otel-language-support)에서 해당 `image`를 선택합니다. 내보내기 설정은 세 언어가 같습니다. `OTEL_RESOURCE_ATTRIBUTES`가 참조하는 변수는 먼저 정의합니다.
 

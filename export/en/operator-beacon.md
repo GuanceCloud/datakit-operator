@@ -70,8 +70,9 @@ Add a rule per language to `admission_inject_v2.beacons` in the Operator, keepin
                 "envs": {
                     "POD_NAME": "{fieldRef:metadata.name}",
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_TRACES_EXPORTER": "otlp",
@@ -89,7 +90,11 @@ Add a rule per language to `admission_inject_v2.beacons` in the Operator, keepin
                 "image": "{{.BeaconNodeJSImage}}",
                 "image_pull_policy": "IfNotPresent",
                 "envs": {
+                    "POD_NAME": "{fieldRef:metadata.name}",
+                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
                 }
@@ -102,7 +107,11 @@ Add a rule per language to `admission_inject_v2.beacons` in the Operator, keepin
                 "image": "{{.BeaconPythonImage}}",
                 "image_pull_policy": "IfNotPresent",
                 "envs": {
+                    "POD_NAME": "{fieldRef:metadata.name}",
+                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
                 }
@@ -111,6 +120,8 @@ Add a rule per language to `admission_inject_v2.beacons` in the Operator, keepin
     }
 }
 ```
+
+These tags match DDTrace. Use `pod_name` and `pod_namespace` to find a Pod and `host` to find its Kubernetes node.
 
 The HTTP/Protobuf base endpoint must retain `/otel`. Signal-specific variables such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` require a complete path, for example `http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces`. Signal-specific variables take precedence over the base endpoint.
 

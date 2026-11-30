@@ -2,6 +2,10 @@
 
 ## 2026 {#cl-2026}
 
+### v1.10.2 · 2026-11-30 {#cl-1.10.2}
+
+- Aligned Kubernetes trace tags in Beacon defaults and OTel examples with DDTrace (#117).
+
 ### v1.10.1 · 2026-11-27 {#cl-1.10.1}
 
 - Added support for passing `output_categories` from `ClusterLoggingConfig` to logfwd. Before enabling the field, apply the updated CRD and upgrade the logfwd sidecar and receiving DataKit to `2.20.0`.

@@ -66,7 +66,7 @@ Add a rule to `admission_inject_v2.otels` in the Operator, keeping existing rule
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
                     "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_TRACES_EXPORTER": "otlp",
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
@@ -90,6 +90,8 @@ Add a rule to `admission_inject_v2.otels` in the Operator, keeping existing rule
     }
 }
 ```
+
+These tags match DDTrace. Use `pod_name` and `pod_namespace` to find a Pod and `host` to find its Kubernetes node.
 
 For Python or Node.js, copy the rule, update `name` and the selectors, set `language` to `python` or `nodejs`, and choose the corresponding `image` from the [image table](operator-otel.md#otel-language-support). All three use the same exporter settings. Keep variables referenced by `OTEL_RESOURCE_ATTRIBUTES` before it.
 

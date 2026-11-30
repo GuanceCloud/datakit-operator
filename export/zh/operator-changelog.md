@@ -2,6 +2,10 @@
 
 ## 2026 {#cl-2026}
 
+### v1.10.2 · 2026-11-30 {#cl-1.10.2}
+
+- 对齐 Beacon 默认配置、OTel 示例与 DDTrace 的 Kubernetes 链路标签（#117）。
+
 ### v1.10.1 · 2026-11-27 {#cl-1.10.1}
 
 - 支持下发 `ClusterLoggingConfig` 的 `output_categories`。启用前需应用新版 CRD，并将 logfwd Sidecar 和接收端 DataKit 升级到 `2.20.0`。

@@ -13,6 +13,37 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+const kubernetesTraceAttributes = "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)"
+
+func kubernetesTraceEnvs() config.Envs {
+	return config.Envs{
+		{Key: "POD_NAME", Value: "{fieldRef:metadata.name}"},
+		{Key: "POD_NAMESPACE", Value: "{fieldRef:metadata.namespace}"},
+		{Key: "NODE_NAME", Value: "{fieldRef:spec.nodeName}"},
+		{Key: "OTEL_RESOURCE_ATTRIBUTES", Value: kubernetesTraceAttributes},
+	}
+}
+
+func assertKubernetesTraceEnvs(t *testing.T, envs []corev1.EnvVar) {
+	t.Helper()
+	attributes := envIndex(envs, "OTEL_RESOURCE_ATTRIBUTES")
+	if attributes < 0 {
+		t.Fatal("missing OTEL_RESOURCE_ATTRIBUTES")
+	}
+	assert.Equal(t, kubernetesTraceAttributes, envs[attributes].Value)
+	for name, field := range map[string]string{
+		"POD_NAME":      "metadata.name",
+		"POD_NAMESPACE": "metadata.namespace",
+		"NODE_NAME":     "spec.nodeName",
+	} {
+		env, ok := findEnv(envs[:attributes], name)
+		if !ok {
+			t.Fatalf("%s must precede OTEL_RESOURCE_ATTRIBUTES", name)
+		}
+		assert.Equal(t, &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: field}}, env.ValueFrom, name)
+	}
+}
+
 func newTestOTelRule(image string) *config.OTelRule {
 	return newTestOTelRuleForLanguage("java", image)
 }
@@ -57,7 +88,7 @@ func TestInjectOTelLanguages(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.language, func(t *testing.T) {
 			rule := newTestOTelRuleForLanguage(tc.language, tc.image)
-			rule.Envs = config.Envs{{Key: "OTEL_SERVICE_NAME", Value: "checkout"}}
+			rule.Envs = append(config.Envs{{Key: "OTEL_SERVICE_NAME", Value: "checkout"}}, kubernetesTraceEnvs()...)
 			useOTelRules(t, rule)
 			pod := createTestPod("otel-"+tc.language, nil)
 			pod.Spec.Containers[0].Env = []corev1.EnvVar{{Name: tc.envName, Value: tc.existing}}
@@ -76,6 +107,7 @@ func TestInjectOTelLanguages(t *testing.T) {
 			assert.Contains(t, envs[tc.envName], tc.existing)
 			assert.Contains(t, envs[tc.envName], tc.marker)
 			assert.Equal(t, "checkout", envs["OTEL_SERVICE_NAME"])
+			assertKubernetesTraceEnvs(t, pod.Spec.Containers[0].Env)
 
 			afterFirstInjection := pod.DeepCopy()
 			changed, err = InjectOTelToPod("default", pod.Name, pod)

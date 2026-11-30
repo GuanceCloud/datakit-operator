@@ -61,6 +61,7 @@ func TestDeploymentTemplatesUseTracingDefaults(t *testing.T) {
 				t.Fatal("the default Java Beacon rule must require an annotation and accept Pods without labels")
 			}
 
+			checkKubernetesTraceTags(t, java.Envs)
 			envs := map[string]string{}
 			for _, env := range java.Envs {
 				envs[env.Key] = env.Value
@@ -160,8 +161,34 @@ func TestBeaconDeploymentSamples(t *testing.T) {
 			if !matched || len(found) != 1 || found[0].Language != language || found[0].CheckAnnotation {
 				t.Fatalf("example must select only the %s Beacon rule", language)
 			}
+			checkKubernetesTraceTags(t, found[0].Envs)
 		})
 	}
+}
+
+func checkKubernetesTraceTags(t *testing.T, envs config.Envs) {
+	t.Helper()
+	preceding := map[string]string{}
+	for _, env := range envs {
+		if env.Key == "OTEL_RESOURCE_ATTRIBUTES" {
+			const want = "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)"
+			if env.Value != want {
+				t.Errorf("OTEL_RESOURCE_ATTRIBUTES = %q, want %q", env.Value, want)
+			}
+			for name, field := range map[string]string{
+				"POD_NAME":      "{fieldRef:metadata.name}",
+				"POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+				"NODE_NAME":     "{fieldRef:spec.nodeName}",
+			} {
+				if preceding[name] != field {
+					t.Errorf("expected %s=%s before OTEL_RESOURCE_ATTRIBUTES", name, field)
+				}
+			}
+			return
+		}
+		preceding[env.Key] = env.Value
+	}
+	t.Error("missing OTEL_RESOURCE_ATTRIBUTES")
 }
 
 func TestFlameshotDocumentationImageMatchesDeploymentDefaults(t *testing.T) {

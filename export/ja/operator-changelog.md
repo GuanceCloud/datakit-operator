@@ -2,6 +2,10 @@
 
 ## 2026 {#cl-2026}
 
+### v1.10.2 · 2026-11-30 {#cl-1.10.2}
+
+- Beacon のデフォルト設定と OTel の設定例で、Kubernetes のトレースタグを DDTrace に合わせました（#117）。
+
 ### v1.10.1 · 2026-11-27 {#cl-1.10.1}
 
 - `ClusterLoggingConfig` の `output_categories` を logfwd に配信できるようになりました。このフィールドを使う前に、新しい CRD を適用し、logfwd サイドカーと受信側の DataKit を `2.20.0` に更新してください。

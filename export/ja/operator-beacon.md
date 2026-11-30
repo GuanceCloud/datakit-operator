@@ -70,8 +70,9 @@ Operator の `admission_inject_v2.beacons` に既存の順序を維持して言�
                 "envs": {
                     "POD_NAME": "{fieldRef:metadata.name}",
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_TRACES_EXPORTER": "otlp",
@@ -89,7 +90,11 @@ Operator の `admission_inject_v2.beacons` に既存の順序を維持して言�
                 "image": "{{.BeaconNodeJSImage}}",
                 "image_pull_policy": "IfNotPresent",
                 "envs": {
+                    "POD_NAME": "{fieldRef:metadata.name}",
+                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
                 }
@@ -102,7 +107,11 @@ Operator の `admission_inject_v2.beacons` に既存の順序を維持して言�
                 "image": "{{.BeaconPythonImage}}",
                 "image_pull_policy": "IfNotPresent",
                 "envs": {
+                    "POD_NAME": "{fieldRef:metadata.name}",
+                    "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
+                    "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"
                 }
@@ -111,6 +120,8 @@ Operator の `admission_inject_v2.beacons` に既存の順序を維持して言�
     }
 }
 ```
+
+これらのタグは DDTrace と共通です。`pod_name` と `pod_namespace` で Pod を、`host` でその Pod が稼働する Kubernetes ノードを検索できます。
 
 HTTP/Protobuf のベースアドレスには `/otel` が必要です。`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` などのシグナル別変数には、`http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces` のような完全なパスを指定します。シグナル別変数がベースアドレスより優先されます。
 

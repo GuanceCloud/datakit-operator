@@ -66,7 +66,7 @@ Operator の `admission_inject_v2.otels` に既存の順序を維持してルー
                     "POD_NAMESPACE": "{fieldRef:metadata.namespace}",
                     "NODE_NAME": "{fieldRef:spec.nodeName}",
                     "OTEL_SERVICE_NAME": "{fieldRef:metadata.labels['app']}",
-                    "OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)",
+                    "OTEL_RESOURCE_ATTRIBUTES": "pod_name=$(POD_NAME),pod_namespace=$(POD_NAMESPACE),host=$(NODE_NAME)",
                     "OTEL_TRACES_EXPORTER": "otlp",
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
@@ -90,6 +90,8 @@ Operator の `admission_inject_v2.otels` に既存の順序を維持してルー
     }
 }
 ```
+
+これらのタグは DDTrace と共通です。`pod_name` と `pod_namespace` で Pod を、`host` でその Pod が稼働する Kubernetes ノードを検索できます。
 
 Python または Node.js では、このルールをコピーして `name` とセレクターを変更し、`language` に `python` または `nodejs`、`image` に[表の対応イメージ](operator-otel.md#otel-language-support)を指定します。エクスポート設定は共通です。`OTEL_RESOURCE_ATTRIBUTES` が参照する変数は先に定義します。
 

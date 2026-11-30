@@ -29,13 +29,11 @@ func useBeaconRules(t *testing.T, rules ...*config.BeaconRule) {
 func TestBeaconJavaInjectionAndReinvocation(t *testing.T) {
 	rule := newTestBeaconRule()
 	rule.ImagePullPolicy = config.ImagePullPolicy(corev1.PullIfNotPresent)
-	rule.Envs = config.Envs{
+	rule.Envs = append(config.Envs{
 		{Key: "OTEL_SERVICE_NAME", Value: "configured"},
-		{Key: "POD_NAME", Value: "{fieldRef:metadata.name}"},
-		{Key: "OTEL_RESOURCE_ATTRIBUTES", Value: "k8s.pod.name=$(POD_NAME)"},
 		{Key: "OTEL_EXPORTER_OTLP_HEADERS", Value: "{secretKeyRef:otlp.headers}"},
 		{Key: "OTEL_LOGS_EXPORTER", Value: "otlp"},
-	}
+	}, kubernetesTraceEnvs()...)
 	useBeaconRules(t, rule)
 	pod := createTestPod("beacon", nil)
 	pod.Spec.Containers[0].Env = []corev1.EnvVar{
@@ -77,7 +75,7 @@ func TestBeaconJavaInjectionAndReinvocation(t *testing.T) {
 		assert.Equal(t, "otlp", envs["OTEL_LOGS_EXPORTER"])
 		assert.Equal(t, "false", envs["BEACON_SECURITY_ENABLED"])
 		assert.Equal(t, "false", envs["OTEL_PROFILING_ENABLED"])
-		assert.Less(t, envIndex(container.Env, "POD_NAME"), envIndex(container.Env, "OTEL_RESOURCE_ATTRIBUTES"))
+		assertKubernetesTraceEnvs(t, container.Env)
 		headers, exists := findEnv(container.Env, "OTEL_EXPORTER_OTLP_HEADERS")
 		if !assert.True(t, exists) {
 			return
