@@ -134,10 +134,77 @@ func (r *otelResource) process() bool {
 	envs = envbuilder.FilterAndSetResourceFieldRefEnvVars(envs, r.pod)
 	for idx := range r.pod.Spec.Containers {
 		container := &r.pod.Spec.Containers[idx]
-		container.Env = manager.AddOrUpdateEnvVars(container.Env, envs, manager.KeepExistingEnvVar)
+		container.Env = addOTelRuleEnvs(container.Env, envs)
 	}
 	log.Infof("otel injection completed: pod=%s, namespace=%s, image=%s, rule=%s", r.parent, r.namespace, image, rule.Name)
 	return true
+}
+
+func addOTelRuleEnvs(envs, ruleEnvs []corev1.EnvVar) []corev1.EnvVar {
+	for _, incoming := range ruleEnvs {
+		if incoming.Name == "OTEL_RESOURCE_ATTRIBUTES" && incoming.Value != "" {
+			if idx := envIndex(envs, incoming.Name); idx >= 0 && envs[idx].ValueFrom == nil {
+				envs[idx].Value = appendResourceAttributes(envs[idx].Value, incoming.Value)
+				orderResourceAttributeEnv(envs, idx)
+				continue
+			}
+		}
+		envs = manager.AddOrUpdateEnvVar(envs, incoming, manager.KeepExistingEnvVar)
+	}
+	return envs
+}
+
+func orderResourceAttributeEnv(envs []corev1.EnvVar, idx int) {
+	// Kubelet expands only earlier variables. Move the attributes just past
+	// their last dependency, keeping any consumers after the attributes.
+	attrs := envs[idx]
+	last := idx
+	for _, ref := range podEnvReference.FindAllStringSubmatch(attrs.Value, -1) {
+		last = max(last, envIndex(envs, ref[1]))
+	}
+	if last == idx {
+		return
+	}
+	deferred := []corev1.EnvVar{attrs}
+	deferredNames := map[string]bool{attrs.Name: true}
+	write := idx
+nextEnv:
+	for _, env := range envs[idx+1 : last+1] {
+		for _, ref := range podEnvReference.FindAllStringSubmatch(env.Value, -1) {
+			if deferredNames[ref[1]] {
+				deferred = append(deferred, env)
+				deferredNames[env.Name] = true
+				continue nextEnv
+			}
+		}
+		envs[write] = env
+		write++
+	}
+	copy(envs[write:], deferred)
+}
+
+func appendResourceAttributes(existing, configured string) string {
+	keys := make(map[string]bool)
+	for pair := range strings.SplitSeq(existing, ",") {
+		key, _, ok := strings.Cut(pair, "=")
+		if ok {
+			keys[strings.TrimSpace(key)] = true
+		}
+	}
+	var parts []string
+	if existing != "" {
+		parts = append(parts, existing)
+	}
+	for pair := range strings.SplitSeq(configured, ",") {
+		key, _, ok := strings.Cut(pair, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" || keys[key] {
+			continue
+		}
+		parts = append(parts, pair)
+		keys[key] = true
+	}
+	return strings.Join(parts, ",")
 }
 
 func runAsNonRootWithoutNonRootUser(podSecurityContext *corev1.PodSecurityContext, containerSecurityContext *corev1.SecurityContext) bool {

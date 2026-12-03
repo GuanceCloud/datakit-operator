@@ -15,15 +15,9 @@ The `opentelemetry` input must be enabled in DataKit. For example, add `opentele
   value: statsd,dk,cpu,ddtrace,opentelemetry
 ```
 
-OTLP Traces, Metrics, and Logs use the same DataKit Service and port `9529`, but different request paths:
+The example uses `http/protobuf`. The agent appends each signal’s path to `/otel`. The rule exports only traces by default. To export metrics or logs produced by the application, set `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` to `otlp`, respectively.
 
-```text
-Trace:  http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces
-Metric: http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics
-Log:    http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs
-```
-
-The example rules on this page enable only Traces. To collect Metrics or Logs, change the corresponding `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` from `none` to `otlp`; no new DataKit address is required. The application and automatic instrumentation must also be able to produce the corresponding signals.
+If application Pods can reach the DataKit gRPC listener, Java agents can use `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317`.
 
 ## Choose an injection mode {#otel-injection-modes}
 
@@ -71,9 +65,7 @@ Add a rule to `admission_inject_v2.otels` in the Operator, keeping existing rule
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel"
                 },
                 "resources": {
                     "requests": {
@@ -91,9 +83,9 @@ Add a rule to `admission_inject_v2.otels` in the Operator, keeping existing rule
 }
 ```
 
-These tags match DDTrace. Use `pod_name` and `pod_namespace` to find a Pod and `host` to find its Kubernetes node.
+These tags match DDTrace. Use `pod_name` and `pod_namespace` to find a Pod and `host` to find its Kubernetes node. When both the container and the rule set `OTEL_RESOURCE_ATTRIBUTES` to a string, the Operator keeps the container’s attributes and appends missing keys in rule order.
 
-For Python or Node.js, copy the rule, update `name` and the selectors, set `language` to `python` or `nodejs`, and choose the corresponding `image` from the [image table](operator-otel.md#otel-language-support). All three use the same exporter settings. Keep variables referenced by `OTEL_RESOURCE_ATTRIBUTES` before it.
+For Python or Node.js, copy the rule, update `name` and the selectors, set `language` to `python` or `nodejs`, and choose the corresponding `image` from the [image table](operator-otel.md#otel-language-support). Keep `http/protobuf` as shown in the example. Keep variables referenced by `OTEL_RESOURCE_ATTRIBUTES` before it.
 
 ### Rule Fields {#otel-rule-fields}
 

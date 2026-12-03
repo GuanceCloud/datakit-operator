@@ -2,6 +2,12 @@
 
 ## 2026 {#cl-2026}
 
+### v1.10.3 · 2026-12-03 {#cl-1.10.3}
+
+#### Bug Fixes {#cl-1.10.3-fix}
+
+- When injecting Beacon or OTel, the Operator preserves the application container’s `OTEL_RESOURCE_ATTRIBUTES` values and appends missing keys in the order defined by the injection rule (#118).
+
 ### v1.10.2 · 2026-11-30 {#cl-1.10.2}
 
 - Aligned Kubernetes trace tags in Beacon defaults and OTel examples with DDTrace (#117).

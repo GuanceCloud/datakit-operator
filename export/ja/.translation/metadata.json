@@ -4,13 +4,13 @@
   "source_hashes": {
     "datakit-operator.md": "5559482159e71ca615e2c2b1e2ade1f316a0172a386e85fa0e3582b7622a99aa",
     "operator-asyncprofile.md": "5144c29ce0a718700dbe54dac11474634444262d86449566e98750598940ff25",
-    "operator-beacon.md": "6382249a358e5d96612ec0f6e0b8a3655ff90c19be612028afc3ff230ff9722f",
-    "operator-changelog.md": "938e67146e8325a51268410f69aacc74c6bc2b7faaf3a076e8fc53b47182160b",
+    "operator-beacon.md": "1d0654e85b97e18d7338bd6c40f25b96c092ce4f9c3d0ffd9de1160cb5be6fe5",
+    "operator-changelog.md": "8a91f85161b99c11aa2a26dfe5b7d2578635b834ff350f085d2acde2184aba56",
     "operator-ddtrace.md": "0a5cb9a05260580b1070a654a769b88d250671034b0eb59f6e70f352c96dc9a8",
     "operator-flameshot.md": "e15e0438b008fd6197d3ca96c6a7f3c9a5c90b851b79405839666d7fecdfa3cb",
     "operator-logfwd.md": "e424b13d1e8761f73ade53889131b40e660764d5b116916eb0348f9a4915948e",
     "operator-logging.md": "75e1c59885e438c7fd42ce3f9d47724a881ec799208e8e30c766b96ca2f0e5d1",
-    "operator-otel.md": "1293bc745d7ff56299b04f92f0a0688f58e98cdea1e76e9b935b0f044728a76f",
+    "operator-otel.md": "cdd2ee53f89f35c69533a95c5cd8003c15cca2aea51b538f25c4041184d6a698",
     "operator-profiler.md": "6aec57c57ba8d8d27efb4a7065077659c391b51fd157307c90e8545d86ea2341",
     "operator-pyspy.md": "b3b0bdc08e1c6c2d65a5da895f029b653d8d99bfccaa2c3c5f46c5da50d281ea",
     "operator-v1.6.0-logfwd.md": "99ad463c36cbbe53910670914bdf228e6eec91a5ed58893b3cd8fc18e48f873b"

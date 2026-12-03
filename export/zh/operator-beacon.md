@@ -123,7 +123,9 @@ Java 的 JDK 测试矩阵和镜像架构见 [Beacon Java 1.3.4 发布说明](htt
 
 这三个标签与 DDTrace 一致。可以用 `pod_name` 和 `pod_namespace` 查找 Pod，用 `host` 查找它所在的 Kubernetes 节点。
 
-HTTP/Protobuf 基础地址必须保留 `/otel`；设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 等信号专用变量时，须填写完整路径，例如 `http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces`。信号专用变量优先于基础地址。
+使用 `http/protobuf` 时，探针会在 `/otel` 后追加各信号的路径。若单独设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`，请填写以 `/otel/v1/traces` 结尾的完整地址。
+
+业务 Pod 能访问 DataKit 的 gRPC 监听端口时，Java 探针可设置 `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` 和 `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317`。
 
 ### 字段说明 {#beacon-rule-fields}
 
@@ -204,7 +206,7 @@ Beacon 的 init 容器默认以非 root 用户（UID/GID `65532`）运行。使�
 
 Operator 添加 `datakit-beacon-lib-init`，将选定语言的探针复制到 `datakit-beacon-auto-instrument` EmptyDir。业务容器以只读方式挂载该卷，探针随应用进程启动。
 
-规则中的 `language` 和 `envs` 作用于 Pod 中所有普通业务容器。业务容器显式设置的同名环境变量优先。如果已有探针或启动参数冲突，请查看 Operator 日志中的跳过原因。
+规则中的 `language` 和 `envs` 作用于 Pod 中所有普通业务容器。业务容器显式设置的同名环境变量优先。当容器和规则都以字符串设置 `OTEL_RESOURCE_ATTRIBUTES` 时，Operator 保留容器已有的属性，并按规则顺序追加缺少的键。如果已有探针或启动参数冲突，请查看 Operator 日志中的跳过原因。
 
 ### Java 容器会改什么？ {#beacon-java-startup}
 

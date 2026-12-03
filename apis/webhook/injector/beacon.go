@@ -83,7 +83,7 @@ func injectBeaconToPod(namespace, parent string, pod *corev1.Pod) (bool, bool, e
 			return true, false, nil
 		}
 		applications = append(applications, container)
-		container.Env = manager.AddOrUpdateEnvVars(container.Env, envs, manager.KeepExistingEnvVar)
+		container.Env = addOTelRuleEnvs(container.Env, envs)
 		container.Env = manager.AddOrUpdateEnvVars(container.Env, []corev1.EnvVar{
 			{Name: "OTEL_TRACES_EXPORTER", Value: "otlp"},
 			{Name: "OTEL_METRICS_EXPORTER", Value: "none"},

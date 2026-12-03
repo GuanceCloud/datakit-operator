@@ -2,6 +2,10 @@
 
 ## 2026
 
+### v1.10.3 · 2026-12-03
+
+- 注入 Beacon 或 OTel 探针时，Operator 会保留应用容器在 `OTEL_RESOURCE_ATTRIBUTES` 中设置的属性，并按注入规则中的顺序追加容器缺少的键（#118）。
+
 ### v1.10.2 · 2026-11-30
 
 - 对齐 Beacon 默认配置、OTel 示例与 DDTrace 的 Kubernetes 链路标签（#117）。

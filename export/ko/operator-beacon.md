@@ -123,7 +123,9 @@ Operator의 `admission_inject_v2.beacons`에 기존 규칙의 순서를 유지�
 
 이 태그는 DDTrace와 같습니다. `pod_name`과 `pod_namespace`로 Pod를 찾고, `host`로 해당 Pod가 실행되는 Kubernetes 노드를 찾을 수 있습니다.
 
-HTTP/Protobuf 기본 주소에는 `/otel`이 필요합니다. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 같은 신호별 변수에는 `http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces`와 같이 전체 경로를 지정해야 합니다. 신호별 변수는 기본 주소보다 우선합니다.
+`http/protobuf`를 사용하면 에이전트가 `/otel` 뒤에 신호별 경로를 붙입니다. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`를 별도로 설정할 때는 `/otel/v1/traces`로 끝나는 전체 URL을 지정하세요.
+
+애플리케이션 Pod에서 DataKit의 gRPC 포트에 연결할 수 있으면 Java 에이전트에 `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`와 `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317`를 설정할 수 있습니다.
 
 ### 규칙 필드 {#beacon-rule-fields}
 
@@ -204,7 +206,7 @@ Beacon init 컨테이너는 루트가 아닌 사용자(기본 UID/GID `65532`)�
 
 Operator는 `datakit-beacon-lib-init` init 컨테이너를 추가해 선택한 언어의 에이전트를 `datakit-beacon-auto-instrument` EmptyDir로 복사합니다. 애플리케이션 컨테이너는 볼륨을 읽기 전용으로 마운트하고 프로세스를 시작할 때 에이전트를 로드합니다.
 
-규칙의 `language`와 `envs`는 Pod의 모든 일반 앱 컨테이너에 적용됩니다. 앱 컨테이너에 명시한 같은 이름의 환경 변수가 우선합니다. 기존 프로브나 시작 옵션과 충돌해 주입을 건너뛴 경우 Operator 로그에서 이유를 확인하세요.
+규칙의 `language`와 `envs`는 Pod의 모든 일반 앱 컨테이너에 적용됩니다. 앱 컨테이너에 명시한 같은 이름의 환경 변수가 우선합니다. 컨테이너와 규칙 양쪽에서 `OTEL_RESOURCE_ATTRIBUTES`를 문자열로 지정하면 Operator는 컨테이너의 기존 속성을 유지하고 빠진 키를 규칙에 정의된 순서대로 추가합니다. 기존 프로브나 시작 옵션과 충돌해 주입을 건너뛴 경우 Operator 로그에서 이유를 확인하세요.
 
 ### Java 컨테이너에서는 무엇이 바뀌나요? {#beacon-java-startup}
 

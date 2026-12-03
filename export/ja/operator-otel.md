@@ -15,15 +15,9 @@ DataKit で `opentelemetry` input を有効にする必要があります。た�
   value: statsd,dk,cpu,ddtrace,opentelemetry
 ```
 
-OTLP Trace、Metric、および Log は同じ DataKit Service と `9529` ポートを使用しますが、リクエストパスが異なります。
+この例では `http/protobuf` を使用します。エージェントは `/otel` にシグナルごとのパスを追加します。ルールは既定でトレースのみを送信します。アプリケーションが生成したメトリクスやログも送信するには、それぞれ `OTEL_METRICS_EXPORTER` または `OTEL_LOGS_EXPORTER` を `otlp` に設定します。
 
-```text
-Trace:  http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces
-Metric: http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics
-Log:    http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs
-```
-
-このページのサンプルルールでは Trace だけが有効です。Metric または Log を収集するには、対応する `OTEL_METRICS_EXPORTER` または `OTEL_LOGS_EXPORTER` を `none` から `otlp` に変更します。新しい DataKit アドレスを設定する必要はありません。アプリケーションと自動計装自体も、対応するシグナルを生成できる必要があります。
+アプリケーションの Pod から DataKit の gRPC ポートに接続できる場合、Java エージェントでは `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` と `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317` を指定できます。
 
 ## 注入方式を選ぶ {#otel-injection-modes}
 
@@ -71,9 +65,7 @@ Operator の `admission_inject_v2.otels` に既存の順序を維持してルー
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel"
                 },
                 "resources": {
                     "requests": {
@@ -91,9 +83,9 @@ Operator の `admission_inject_v2.otels` に既存の順序を維持してルー
 }
 ```
 
-これらのタグは DDTrace と共通です。`pod_name` と `pod_namespace` で Pod を、`host` でその Pod が稼働する Kubernetes ノードを検索できます。
+これらのタグは DDTrace と共通です。`pod_name` と `pod_namespace` で Pod を、`host` でその Pod が稼働する Kubernetes ノードを検索できます。コンテナとルールの両方が `OTEL_RESOURCE_ATTRIBUTES` を文字列で指定した場合、Operator はコンテナ側の属性を保持し、不足しているキーをルールの定義順に追加します。
 
-Python または Node.js では、このルールをコピーして `name` とセレクターを変更し、`language` に `python` または `nodejs`、`image` に[表の対応イメージ](operator-otel.md#otel-language-support)を指定します。エクスポート設定は共通です。`OTEL_RESOURCE_ATTRIBUTES` が参照する変数は先に定義します。
+Python または Node.js では、このルールをコピーして `name` とセレクターを変更し、`language` に `python` または `nodejs`、`image` に[表の対応イメージ](operator-otel.md#otel-language-support)を指定します。プロトコルは例のとおり `http/protobuf` を使用します。`OTEL_RESOURCE_ATTRIBUTES` が参照する変数は先に定義します。
 
 ### ルールのフィールド {#otel-rule-fields}
 

@@ -15,15 +15,9 @@ DataKit 必须启用 `opentelemetry` input。例如，在 DataKit DaemonSet 的�
   value: statsd,dk,cpu,ddtrace,opentelemetry
 ```
 
-OTLP Trace、Metric 和 Log 使用同一个 DataKit Service 和 `9529` 端口，但请求路径不同：
+示例使用 `http/protobuf`，只导出 Trace。探针会在 `/otel` 后追加各信号的路径。要导出应用产生的 Metric 或 Log，将对应的 `OTEL_METRICS_EXPORTER` 或 `OTEL_LOGS_EXPORTER` 设为 `otlp`。
 
-```text
-Trace:  http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces
-Metric: http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics
-Log:    http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs
-```
-
-本页的示例规则只开启 Trace。需要采集 Metric 或 Log 时，将对应的 `OTEL_METRICS_EXPORTER` 或 `OTEL_LOGS_EXPORTER` 从 `none` 改为 `otlp`，不需要配置新的 DataKit 地址。应用和自动探针本身还必须能够产生相应信号。
+业务 Pod 能访问 DataKit 的 gRPC 监听端口时，Java 探针可设置 `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` 和 `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317`。
 
 ## 选择接入方式 {#otel-injection-modes}
 
@@ -71,9 +65,7 @@ Node.js 不支持 ESM、bundler 或自定义 loader。Operator 不检测运行�
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel"
                 },
                 "resources": {
                     "requests": {
@@ -91,9 +83,9 @@ Node.js 不支持 ESM、bundler 或自定义 loader。Operator 不检测运行�
 }
 ```
 
-这三个标签与 DDTrace 一致。可以用 `pod_name` 和 `pod_namespace` 查找 Pod，用 `host` 查找它所在的 Kubernetes 节点。
+这三个标签与 DDTrace 一致。可以用 `pod_name` 和 `pod_namespace` 查找 Pod，用 `host` 查找它所在的 Kubernetes 节点。当容器和规则都以字符串设置 `OTEL_RESOURCE_ATTRIBUTES` 时，Operator 保留容器已有的属性，并按规则顺序追加缺少的键。
 
-接入 Python 或 Node.js 时，复制这条规则，修改 `name` 和选择条件，将 `language` 改为 `python` 或 `nodejs`，并从[镜像表](operator-otel.md#otel-language-support)选择对应的 `image`。三种语言共用相同的导出配置。保留环境变量顺序，`OTEL_RESOURCE_ATTRIBUTES` 引用的变量必须先定义。
+接入 Python 或 Node.js 时，复制这条规则，修改 `name` 和选择条件，将 `language` 改为 `python` 或 `nodejs`，并从[镜像表](operator-otel.md#otel-language-support)选择对应的 `image`。沿用示例中的 `http/protobuf`。保留环境变量顺序，`OTEL_RESOURCE_ATTRIBUTES` 引用的变量必须先定义。
 
 ### 字段说明 {#otel-rule-fields}
 

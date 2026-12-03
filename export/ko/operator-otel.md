@@ -15,15 +15,9 @@ DataKit에서 `opentelemetry` input을 활성화해야 합니다. 예를 들어 
   value: statsd,dk,cpu,ddtrace,opentelemetry
 ```
 
-OTLP Trace, Metric 및 Log는 동일한 DataKit Service와 `9529` 포트를 사용하지만 요청 경로는 서로 다릅니다.
+예시는 `http/protobuf`를 사용합니다. 에이전트는 `/otel` 뒤에 신호별 경로를 붙입니다. 예시 규칙은 기본적으로 트레이스만 내보냅니다. 애플리케이션에서 생성한 메트릭이나 로그도 내보내려면 각각 `OTEL_METRICS_EXPORTER` 또는 `OTEL_LOGS_EXPORTER`를 `otlp`로 설정하세요.
 
-```text
-Trace:  http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces
-Metric: http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics
-Log:    http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs
-```
-
-이 페이지의 예시 규칙은 Trace만 활성화합니다. Metric 또는 Log를 수집하려면 해당 `OTEL_METRICS_EXPORTER` 또는 `OTEL_LOGS_EXPORTER`를 `none`에서 `otlp`로 변경하십시오. 새 DataKit 주소를 구성할 필요는 없습니다. 애플리케이션과 자동 계측 에이전트 자체도 해당 신호를 생성할 수 있어야 합니다.
+애플리케이션 Pod에서 DataKit의 gRPC 포트에 연결할 수 있으면 Java 에이전트에 `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`와 `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317`를 설정할 수 있습니다.
 
 ## 주입 방식 선택 {#otel-injection-modes}
 
@@ -71,9 +65,7 @@ Operator의 `admission_inject_v2.otels`에 기존 순서를 유지하며 규칙�
                     "OTEL_LOGS_EXPORTER": "none",
                     "OTEL_METRICS_EXPORTER": "none",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces",
-                    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/logs",
-                    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/metrics"
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://datakit-service.datakit.svc.cluster.local:9529/otel"
                 },
                 "resources": {
                     "requests": {
@@ -91,9 +83,9 @@ Operator의 `admission_inject_v2.otels`에 기존 순서를 유지하며 규칙�
 }
 ```
 
-이 태그는 DDTrace와 같습니다. `pod_name`과 `pod_namespace`로 Pod를 찾고, `host`로 해당 Pod가 실행되는 Kubernetes 노드를 찾을 수 있습니다.
+이 태그는 DDTrace와 같습니다. `pod_name`과 `pod_namespace`로 Pod를 찾고, `host`로 해당 Pod가 실행되는 Kubernetes 노드를 찾을 수 있습니다. 컨테이너와 규칙 양쪽에서 `OTEL_RESOURCE_ATTRIBUTES`를 문자열로 지정하면 Operator는 컨테이너의 기존 속성을 유지하고 빠진 키를 규칙에 정의된 순서대로 추가합니다.
 
-Python이나 Node.js에는 이 규칙을 복사하여 `name`과 선택 조건을 바꾸고 `language`를 `python` 또는 `nodejs`로 설정한 뒤 [이미지 표](operator-otel.md#otel-language-support)에서 해당 `image`를 선택합니다. 내보내기 설정은 세 언어가 같습니다. `OTEL_RESOURCE_ATTRIBUTES`가 참조하는 변수는 먼저 정의합니다.
+Python이나 Node.js에는 이 규칙을 복사하여 `name`과 선택 조건을 바꾸고 `language`를 `python` 또는 `nodejs`로 설정한 뒤 [이미지 표](operator-otel.md#otel-language-support)에서 해당 `image`를 선택합니다. 예시의 `http/protobuf` 설정을 유지하세요. `OTEL_RESOURCE_ATTRIBUTES`가 참조하는 변수는 먼저 정의합니다.
 
 ### 규칙 필드 {#otel-rule-fields}
 

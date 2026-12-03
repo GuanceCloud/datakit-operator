@@ -169,6 +169,71 @@ func TestMutateRequestProducesApplicableOTelPatch(t *testing.T) {
 	assert.Contains(t, string(mutatedRaw), `"hostIPs"`)
 }
 
+func TestMutateRequestAppendsOTelResourceAttributes(t *testing.T) {
+	const attributes = "OTEL_RESOURCE_ATTRIBUTES"
+	ruleEnvs := config.Envs{
+		{Key: "POD_NAME", Value: "{fieldRef:metadata.name}"},
+		{Key: attributes, Value: "env=staging,pod_name=$(POD_NAME)"},
+	}
+	raw := []byte(`{
+  "apiVersion":"v1","kind":"Pod","metadata":{"name":"123123123123","namespace":"default"},
+  "spec":{"containers":[
+    {"name":"app","image":"java:21","env":[
+      {"name":"OTEL_RESOURCE_ATTRIBUTES","value":"env=prod,version=1.2"},
+      {"name":"COPY","value":"$(OTEL_RESOURCE_ATTRIBUTES)"}
+    ]},
+    {"name":"worker","image":"java:21","env":[{"name":"OTEL_RESOURCE_ATTRIBUTES","valueFrom":{"secretKeyRef":{"name":"otel","key":"attributes"}}}]}
+  ]}
+}`)
+	for _, probe := range []string{"otel", "beacon"} {
+		t.Run(probe, func(t *testing.T) {
+			if probe == "otel" {
+				useWebhookOTelConfig(t)
+				config.Cfg.AdmissionInject.OTels[0].Envs = ruleEnvs
+			} else {
+				useWebhookBeaconConfig(t)
+				config.Cfg.AdmissionInject.Beacons[0].Envs = ruleEnvs
+			}
+			ops, err := mutateRequest(podAdmissionRequest(raw, admissionv1.Create))
+			if err != nil {
+				t.Fatal(err)
+			}
+			patch, err := jsonpatch.DecodePatch(ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := patch.Apply(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pod corev1.Pod
+			if err := json.Unmarshal(updated, &pod); err != nil {
+				t.Fatal(err)
+			}
+			var envs []corev1.EnvVar
+			for _, env := range pod.Spec.Containers[0].Env {
+				if env.Name == "POD_NAME" || env.Name == attributes || env.Name == "COPY" {
+					envs = append(envs, env)
+				}
+			}
+			assert.Equal(t, []corev1.EnvVar{
+				{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+				{Name: attributes, Value: "env=prod,version=1.2,pod_name=$(POD_NAME)"},
+				{Name: "COPY", Value: "$(OTEL_RESOURCE_ATTRIBUTES)"},
+			}, envs)
+			workerAttr := pod.Spec.Containers[1].Env[0]
+			assert.Equal(t, attributes, workerAttr.Name)
+			assert.Equal(t, &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "otel"}, Key: "attributes",
+			}}, workerAttr.ValueFrom)
+
+			ops, err = mutateRequest(podAdmissionRequest(updated, admissionv1.Create))
+			assert.NoError(t, err)
+			assert.JSONEq(t, "[]", string(ops))
+		})
+	}
+}
+
 func TestMutateRequestMovesMergedDDTagsAfterItsDependencies(t *testing.T) {
 	useWebhookDDTraceConfig(t)
 	config.Cfg.AdmissionInject.DDTraces[0].Envs = config.Envs{

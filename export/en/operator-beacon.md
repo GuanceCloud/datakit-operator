@@ -123,7 +123,9 @@ Add a rule per language to `admission_inject_v2.beacons` in the Operator, keepin
 
 These tags match DDTrace. Use `pod_name` and `pod_namespace` to find a Pod and `host` to find its Kubernetes node.
 
-The HTTP/Protobuf base endpoint must retain `/otel`. Signal-specific variables such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` require a complete path, for example `http://datakit-service.datakit.svc.cluster.local:9529/otel/v1/traces`. Signal-specific variables take precedence over the base endpoint.
+With `http/protobuf`, the agent appends each signal’s path to `/otel`. If you set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` separately, use the full URL ending in `/otel/v1/traces`.
+
+If application Pods can reach the DataKit gRPC listener, Java agents can use `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://datakit-service.datakit.svc.cluster.local:4317`.
 
 ### Rule Fields {#beacon-rule-fields}
 
@@ -204,7 +206,7 @@ If Beacon Java 1.3.4 reports `Failed to open embedded extensions` on a read-only
 
 The Operator adds a `datakit-beacon-lib-init` init container to copy the selected agent into the `datakit-beacon-auto-instrument` EmptyDir. Application containers mount the volume read-only and load the agent when their processes start.
 
-The rule’s `language` and `envs` apply to all regular application containers in the Pod. Explicit environment variables in the application container take precedence. If an existing probe or a startup option prevents injection, check the Operator log for the reason.
+The rule’s `language` and `envs` apply to all regular application containers in the Pod. Explicit environment variables in the application container take precedence. When both the container and the rule set `OTEL_RESOURCE_ATTRIBUTES` to a string, the Operator keeps the container’s attributes and appends missing keys in rule order. If an existing probe or a startup option prevents injection, check the Operator log for the reason.
 
 ### What changes in a Java container? {#beacon-java-startup}
 
